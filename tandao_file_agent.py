@@ -809,7 +809,7 @@ class App(tk.Tk):
         self._refresh_controls()
         threading.Thread(
             target=self._metadata_worker,
-            args=("search", self.root_dir, list(self.metadata_records), (query, suffix), self.metadata_cancel_event),
+            args=("search", self.root_dir, self.metadata_records, (query, suffix), self.metadata_cancel_event),
             daemon=True,
             name="TandaoMetadataSearch",
         ).start()
@@ -844,19 +844,27 @@ class App(tk.Tk):
 
     def _populate_metadata_insights(self):
         self.metadata_relationship_tree.delete(*self.metadata_relationship_tree.get_children())
-        for index, relationship in enumerate(self.metadata_relationships):
+        for index, relationship in enumerate(self.metadata_relationships[:500]):
             kind = "Shared filename stem" if relationship.kind == "shared-name" else "Near-time cluster (weak)"
             self.metadata_relationship_tree.insert(
                 "", "end", iid=str(index),
                 values=(kind, f"{relationship.confidence:.0%}", len(relationship.paths), relationship.explanation),
             )
+        self.intelligence_tabs.tab(
+            self.relationship_tab_id,
+            text=f"Relationships ({len(self.metadata_relationships):,})",
+        )
         self.metadata_recommendation_tree.delete(*self.metadata_recommendation_tree.get_children())
-        for index, recommendation in enumerate(self.metadata_recommendations):
+        for index, recommendation in enumerate(self.metadata_recommendations[:500]):
             self.metadata_recommendation_tree.insert(
                 "", "end", iid=str(index),
                 values=(str(recommendation.folder), recommendation.category,
                         recommendation.file_count, recommendation.explanation),
             )
+        self.intelligence_tabs.tab(
+            self.recommendation_tab_id,
+            text=f"Folder suggestions ({len(self.metadata_recommendations):,})",
+        )
 
     @staticmethod
     def _format_metadata_size(size):
@@ -916,7 +924,8 @@ class App(tk.Tk):
                 self.metadata_status_label.config(
                     text=(f"Index ready: {len(records):,} files • "
                           f"{len(relationships):,} relationship hints • "
-                          f"{len(recommendations):,} folder suggestions."),
+                          f"{len(recommendations):,} folder suggestions. " +
+                          ("Only the first 500 items per insight view are displayed." if len(relationships) > 500 or len(recommendations) > 500 else "")),
                 )
             elif kind == "searched":
                 matches, query, suffix = payload
