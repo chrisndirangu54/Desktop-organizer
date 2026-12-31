@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from filesystem_safety import PROTECTED_NAMES, ScanCancelled, validate_root
+
 APP_NAME = "Tandao File Intelligence"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TandaoFileIntelligence"
 DB_PATH = APP_DIR / "history.sqlite3"
@@ -28,7 +30,6 @@ CATEGORIES = {
     "Archives": {".zip", ".7z", ".rar", ".tar", ".gz"},
     "Code": {".py", ".js", ".ts", ".tsx", ".jsx", ".html", ".css", ".java", ".c", ".cpp", ".go", ".rs", ".json", ".yml", ".yaml"},
 }
-PROTECTED_NAMES = {"windows", "program files", "program files (x86)", "programdata", "$recycle.bin", "system volume information"}
 
 @dataclass(frozen=True)
 class Candidate:
@@ -48,24 +49,6 @@ def _is_within(path: Path, root: Path) -> bool:
         return True
     except (ValueError, OSError):
         return False
-
-def validate_root(root: Path) -> Path:
-    raw = root.expanduser()
-    # Check the user-supplied path before resolving; resolve() would hide a symlink root.
-    if raw.is_symlink():
-        raise ValueError("Choose an existing, non-symlink directory.")
-    root = raw.resolve(strict=True)
-    if not root.is_dir():
-        raise ValueError("Choose an existing directory.")
-    if root.parent == root or root == Path.home().resolve():
-        raise ValueError("Choose a subfolder, not a filesystem or profile root.")
-    # Reject protected system locations anywhere in the selected path, not only
-    # when the protected directory itself is selected.
-    if any(part.lower() in PROTECTED_NAMES for part in root.parts):
-        raise ValueError("This directory is inside a protected Windows location.")
-    if os.name == "nt" and root == Path(root.anchor):
-        raise ValueError("Choose a subfolder, not a filesystem root.")
-    return root
 
 def category_for(path: Path) -> str:
     ext = path.suffix.lower()
@@ -149,9 +132,6 @@ def classify_with_local_ollama(path: Path, model: str, timeout: float = 8.0):
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
         return None
 
-
-class ScanCancelled(Exception):
-    pass
 
 def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None = None, progress=None, cancel_event=None) -> tuple[list[Candidate], dict[str, int], int]:
     """Build a preview, reusing SHA-256 metadata for unchanged files when indexed.
