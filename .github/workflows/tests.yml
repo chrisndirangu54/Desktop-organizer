@@ -20,28 +20,26 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Smoke-test Tkinter desktop initialization
         run: python tandao_file_agent.py --smoke-test
-      - name: Install packager
-        run: python -m pip install --upgrade pyinstaller
-      - name: Build Windows desktop executable
-        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name TandaoFileIntelligence tandao_file_agent.py
-      - name: Smoke-test packaged Windows executable
+      - name: Assemble source-based Windows package
         shell: pwsh
         run: |
-          $smoke = Start-Process -FilePath ".\dist\TandaoFileIntelligence.exe" -ArgumentList "--smoke-test" -Wait -PassThru
-          if ($smoke.ExitCode -ne 0) { throw "Packaged desktop smoke test failed with exit code $($smoke.ExitCode)" }
-      - name: Prepare Windows download guide and checksum
+          $package = ".\\dist\\TandaoFileIntelligence"
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          Copy-Item tandao_file_agent.py, metadata_intelligence.py, filesystem_safety.py, run-windows.cmd, INSTALL-WINDOWS.txt $package
+          $lines = foreach ($file in (Get-ChildItem $package -File | Sort-Object Name)) {
+            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+          $lines | Set-Content (Join-Path $package "SHA256SUMS.txt") -Encoding ascii
+      - name: Smoke-test packaged Windows launcher
         shell: pwsh
         run: |
-          Copy-Item INSTALL-WINDOWS.txt .\\dist\\INSTALL-WINDOWS.txt
-          $hash = (Get-FileHash .\\dist\\TandaoFileIntelligence.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "TandaoFileIntelligence.exe SHA256: $hash" | Set-Content .\\dist\\SHA256SUMS.txt -Encoding ascii
-      - name: Upload Windows executable
+          cmd /d /c "dist\\TandaoFileIntelligence\\run-windows.cmd --smoke-test"
+          if ($LASTEXITCODE -ne 0) { throw "Packaged source launcher smoke test failed with exit code $LASTEXITCODE" }
+      - name: Upload source-based Windows package
         uses: actions/upload-artifact@v4
         with:
-          name: TandaoFileIntelligence-windows-x64
-          path: |
-            dist/TandaoFileIntelligence.exe
-            dist/INSTALL-WINDOWS.txt
-            dist/SHA256SUMS.txt
+          name: TandaoFileIntelligence-windows-source
+          path: dist/TandaoFileIntelligence/
           if-no-files-found: error
           retention-days: 14
