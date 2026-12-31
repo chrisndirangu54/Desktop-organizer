@@ -54,6 +54,10 @@ Local model inference is not a security boundary: file content is treated as unt
 py -3 -m unittest discover -s tests -v
 ```
 
+## Download and run on Windows
+
+Download the `TandaoFileIntelligence-windows-x64` artifact from a successful GitHub Actions run. GitHub delivers artifacts as ZIP archives: use **Extract All** before launching the executable; do not run it from the ZIP preview. The artifact includes `INSTALL-WINDOWS.txt` and `SHA256SUMS.txt` with the executable checksum. This build targets 64-bit Windows 10/11 and is not currently code-signed, so SmartScreen may display an unknown-publisher warning. Verify the checksum and repository source before deciding whether to proceed. Do not disable Defender globally. See [INSTALL-WINDOWS.txt](INSTALL-WINDOWS.txt) for first-run steps and troubleshooting.
+
 ## Build a Windows executable
 
 Install PyInstaller in the active environment, then run:
