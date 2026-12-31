@@ -29,10 +29,19 @@ jobs:
         run: |
           $smoke = Start-Process -FilePath ".\dist\TandaoFileIntelligence.exe" -ArgumentList "--smoke-test" -Wait -PassThru
           if ($smoke.ExitCode -ne 0) { throw "Packaged desktop smoke test failed with exit code $($smoke.ExitCode)" }
+      - name: Prepare Windows download guide and checksum
+        shell: pwsh
+        run: |
+          Copy-Item INSTALL-WINDOWS.txt .\\dist\\INSTALL-WINDOWS.txt
+          $hash = (Get-FileHash .\\dist\\TandaoFileIntelligence.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "TandaoFileIntelligence.exe SHA256: $hash" | Set-Content .\\dist\\SHA256SUMS.txt -Encoding ascii
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4
         with:
           name: TandaoFileIntelligence-windows-x64
-          path: dist/TandaoFileIntelligence.exe
+          path: |
+            dist/TandaoFileIntelligence.exe
+            dist/INSTALL-WINDOWS.txt
+            dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
