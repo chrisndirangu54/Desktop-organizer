@@ -11,6 +11,8 @@ A local-first Windows desktop organiser that scans a folder, proposes category-b
 - Preview list before any file operation.
 - Explicit approval for selected or all non-duplicate moves.
 - Background file-move and undo workers with per-file progress.
+- Background metadata indexing and filename/path search with extension filters.
+- Read-only relationship hints and evidence-based folder suggestions.
 - Cooperative cancellation between files; each individual file operation completes atomically.
 - SQLite operation journal and undo of the most recent batch.
 - No file deletion, cloud inference, or automatic startup. Optional AI uses a local Ollama service on loopback only.
@@ -76,7 +78,7 @@ The executable is written to `dist/TandaoFileIntelligence.exe`. GitHub Actions a
 - Unknown extensions are left untouched.
 - Hashing is currently limited to files no larger than 128 MiB to bound scan cost. SHA-256 is computed in 1 MiB chunks, with cancellation checks between chunks.
 - Recursive scanning runs on a background worker, reports live file-count progress, and supports cooperative cancellation between files and between SHA-256 chunks. A cancelled scan discards its partial results. An in-flight local Ollama request remains bounded by its 8-second timeout and is not forcibly interrupted; cancellation is observed when that request returns.
-- Classification defaults to deterministic extension-based rules, with optional confidence-gated semantic classification through local Ollama for eligible text files. The separate metadata-intelligence module provides filename/path search, extension and size filters, shared-name relationship hints, low-confidence same-folder time clusters, and folder recommendations. It reads filesystem metadata only and never indexes file contents. These relationship and folder suggestions are advisory; they do not trigger file operations. The desktop search panel is not yet integrated. System-tray operation, background watching, and administrator policy management are not yet included.
+- Classification defaults to deterministic extension-based rules, with optional confidence-gated semantic classification through local Ollama for eligible text files. The metadata-intelligence module powers the **File intelligence** workspace. Build or refresh an index for the selected root, search filenames and paths with an optional extension filter, inspect shared-name and near-time relationship hints, and review folder suggestions. Indexing reads filesystem metadata only and never opens file contents. Results are held in memory for the current app session; no content index is created. Relationship and folder suggestions are advisory and never trigger file operations. The UI caps rendered search results at 500 rows while retaining the full match count. System-tray operation, background watching, and administrator policy management are not yet included.
 
 ## Local data
 
@@ -106,4 +108,4 @@ The `metadata_intelligence.py` module provides privacy-preserving building block
 - Recommends category grouping only when a folder contains at least three files in a supported category.
 - Skips symlinks and protected directories, and supports cooperative cancellation.
 
-This module is currently an application-library capability; its interactive search panel is a subsequent UI integration step. No recommendation changes the filesystem.
+The **File intelligence** tab exposes these capabilities after you choose a working folder. Select **Build / refresh metadata index**, then search by filename or path and optionally filter by extension. The **Relationships** tab distinguishes shared-name hints from low-confidence time clusters, while **Folder suggestions** explains the evidence behind each grouping recommendation. Select a result and use **Open containing folder** (or double-click a row) to open the folder in Windows Explorer; the application does not execute the selected file. Indexing and search run in background workers. Metadata is retained in memory for the current session only, and changing the selected root clears the previous index. No recommendation changes the filesystem.
