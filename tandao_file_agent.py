@@ -420,6 +420,8 @@ class App(tk.Tk):
         self.local_model = tk.StringVar(value="qwen2.5:3b")
         self.metadata_query = tk.StringVar(value="")
         self.metadata_suffix = tk.StringVar(value="All")
+        self.metadata_search_after_id = None
+        self.metadata_search_pending = False
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self._build()
         self.after(150, self._poll_scan)
@@ -542,6 +544,7 @@ class App(tk.Tk):
             search_bar, textvariable=self.metadata_query, width=30, state="disabled",
         )
         self.metadata_query_entry.pack(side="left", padx=(6, 12))
+        self.metadata_query.trace_add("write", self._schedule_metadata_search)
         self.metadata_query_entry.bind("<Return>", lambda _event: self._start_metadata_search())
         ttk.Label(search_bar, text="Extension").pack(side="left")
         self.metadata_suffix_combo = ttk.Combobox(
@@ -549,6 +552,7 @@ class App(tk.Tk):
             state="disabled", width=12,
         )
         self.metadata_suffix_combo.pack(side="left", padx=6)
+        self.metadata_suffix_combo.bind("<<ComboboxSelected>>", self._schedule_metadata_search)
         self.metadata_search_button = ttk.Button(
             search_bar, text="Search", command=self._start_metadata_search, state="disabled",
         )
@@ -658,9 +662,12 @@ class App(tk.Tk):
             state="normal" if self.metadata_in_progress and self.metadata_action == "index" else "disabled",
         )
         has_metadata = self.metadata_records is not None
-        self.metadata_query_entry.config(state="normal" if not busy and has_metadata else "disabled")
-        self.metadata_suffix_combo.config(state="readonly" if not busy and has_metadata else "disabled")
-        self.metadata_search_button.config(state="normal" if not busy and has_metadata else "disabled")
+        search_can_edit = has_metadata and (
+            not busy or (self.metadata_in_progress and self.metadata_action == "search")
+        )
+        self.metadata_query_entry.config(state="normal" if search_can_edit else "disabled")
+        self.metadata_suffix_combo.config(state="readonly" if search_can_edit else "disabled")
+        self.metadata_search_button.config(state="normal" if search_can_edit else "disabled")
         self.metadata_open_button.config(state="normal" if not busy and has_metadata else "disabled")
 
     def _clear_metadata_index(self, status_text):
@@ -668,6 +675,13 @@ class App(tk.Tk):
         self.metadata_relationships = []
         self.metadata_recommendations = []
         self.metadata_search_results = []
+        if self.metadata_search_after_id is not None:
+            try:
+                self.after_cancel(self.metadata_search_after_id)
+            except tk.TclError:
+                pass
+        self.metadata_search_after_id = None
+        self.metadata_search_pending = False
         self.metadata_query.set("")
         self.metadata_suffix.set("All")
         self.metadata_suffix_combo["values"] = ("All",)
@@ -800,8 +814,23 @@ class App(tk.Tk):
             name="TandaoMetadataIndex",
         ).start()
 
+    def _schedule_metadata_search(self, *_args):
+        if self.metadata_records is None:
+            return
+        if self.metadata_search_after_id is not None:
+            try:
+                self.after_cancel(self.metadata_search_after_id)
+            except tk.TclError:
+                pass
+        self.metadata_search_after_id = self.after(300, self._start_metadata_search)
+
     def _start_metadata_search(self):
-        if self.metadata_records is None or self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress:
+        self.metadata_search_after_id = None
+        if self.metadata_records is None or self.scan_in_progress or self.operation_in_progress:
+            return
+        if self.metadata_in_progress:
+            if self.metadata_action == "search":
+                self.metadata_search_pending = True
             return
         suffix = self.metadata_suffix.get()
         if suffix == "All":
@@ -939,6 +968,13 @@ class App(tk.Tk):
                 if suffix:
                     criteria += f" • {suffix}"
                 self.metadata_status_label.config(text=f"Metadata search complete: {len(matches):,} matches for {criteria}.")
+                current_suffix = self.metadata_suffix.get()
+                if current_suffix == "All":
+                    current_suffix = None
+                query_changed = query != self.metadata_query.get() or suffix != current_suffix
+                if self.metadata_search_pending or query_changed:
+                    self.metadata_search_pending = False
+                    self.after(100, self._start_metadata_search)
             elif kind == "cancelled":
                 self.metadata_status_label.config(text="Metadata indexing cancelled. No files were changed.")
             else:
