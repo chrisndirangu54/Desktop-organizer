@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 import io
 import json
+import sqlite3
 from pathlib import Path
 
 from tandao_file_agent import Journal, classify_with_local_ollama, execute, move_no_replace, scan, undo_last, validate_root
@@ -152,6 +153,47 @@ class FileAgentTests(unittest.TestCase):
             plan, _, _ = scan(self.root, local_ai_model="local-model")
         self.assertEqual(plan[0].destination, self.canonical_root / "Documents" / "notes.txt")
         self.assertEqual(plan[0].classification_source, "extension")
+
+    def test_incremental_index_reuses_digest_for_unchanged_file(self):
+        source = self.root / "notes.txt"
+        source.write_text("stable content", encoding="utf-8")
+        index_path = Path(self.tmp.name) / "scan-index.sqlite3"
+        first, _, _ = scan(self.root, index_path=index_path)
+        self.assertEqual(len(first), 1)
+        with patch("tandao_file_agent.sha256_file") as hash_file:
+            second, _, _ = scan(self.root, index_path=index_path)
+        hash_file.assert_not_called()
+        self.assertEqual(first[0].fingerprint, second[0].fingerprint)
+        with sqlite3.connect(index_path) as db:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(scan_index)")}
+        self.assertNotIn("content", columns)
+        self.assertIn("sha256", columns)
+
+    def test_incremental_index_invalidates_changed_metadata(self):
+        source = self.root / "notes.txt"
+        source.write_text("before", encoding="utf-8")
+        index_path = Path(self.tmp.name) / "scan-index.sqlite3"
+        scan(self.root, index_path=index_path)
+        source.write_text("after!", encoding="utf-8")
+        with patch("tandao_file_agent.sha256_file", wraps=__import__("tandao_file_agent").sha256_file) as hash_file:
+            scan(self.root, index_path=index_path)
+        hash_file.assert_called_once_with(source)
+
+    def test_cached_fingerprint_does_not_bypass_move_time_revalidation(self):
+        source = self.root / "notes.txt"
+        source.write_text("before", encoding="utf-8")
+        index_path = Path(self.tmp.name) / "scan-index.sqlite3"
+        plan, _, _ = scan(self.root, index_path=index_path)
+        original_stat = source.stat()
+        source.write_text("after!", encoding="utf-8")
+        import os
+        os.utime(source, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+        cached_plan, _, _ = scan(self.root, index_path=index_path)
+        self.assertEqual(plan[0].fingerprint, cached_plan[0].fingerprint)
+        moved, errors = execute(cached_plan, self.root, self.journal)
+        self.assertEqual(moved, 0)
+        self.assertIn("content changed since preview", errors[0])
+        self.assertTrue(source.exists())
 
     def test_unknown_files_are_not_moved(self):
         source = self.root / "opaque.bin"
