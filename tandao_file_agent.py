@@ -134,7 +134,13 @@ def classify_with_local_ollama(path: Path, model: str, timeout: float = 8.0):
         return None
 
 
-def scan(root: Path, local_ai_model: str | None = None) -> tuple[list[Candidate], dict[str, int], int]:
+def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None = None) -> tuple[list[Candidate], dict[str, int], int]:
+    """Build a preview, reusing SHA-256 metadata for unchanged files when indexed.
+
+    The index stores metadata and digests only, never file contents. Cached
+    digests remain advisory: execute() recomputes the fingerprint immediately
+    before a move, so a stale or manipulated cache cannot authorize a move.
+    """
     root = validate_root(root)
     candidates: list[Candidate] = []
     hashes: dict[str, str] = {}
@@ -143,47 +149,82 @@ def scan(root: Path, local_ai_model: str | None = None) -> tuple[list[Candidate]
     totals: dict[str, int] = {}
     bytes_total = 0
     ai_classified_count = 0
-    for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
-        base = Path(current)
-        dirs[:] = [d for d in dirs if not (base / d).is_symlink() and d.lower() not in PROTECTED_NAMES]
-        for name in files:
-            src = base / name
-            try:
-                if src.is_symlink() or not src.is_file():
+    index = None
+    if index_path is not None:
+        index_path.parent.mkdir(parents=True, exist_ok=True)
+        index = sqlite3.connect(index_path, timeout=10)
+        index.execute("PRAGMA busy_timeout=10000")
+        index.execute("PRAGMA journal_mode=WAL")
+        index.execute("""CREATE TABLE IF NOT EXISTS scan_index (
+            root TEXT NOT NULL, path TEXT NOT NULL, device INTEGER NOT NULL,
+            inode INTEGER NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL,
+            sha256 TEXT, last_seen REAL NOT NULL, PRIMARY KEY(root, path))""")
+        index.commit()
+    try:
+        for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
+            base = Path(current)
+            dirs[:] = [d for d in dirs if not (base / d).is_symlink() and d.lower() not in PROTECTED_NAMES]
+            for name in files:
+                src = base / name
+                try:
+                    if src.is_symlink() or not src.is_file():
+                        continue
+                    st = src.stat(follow_symlinks=False)
+                    if not _is_within(src, root):
+                        continue
+                    cat = category_for(src)
+                    classification_source = "extension"
+                    confidence = 1.0
+                    if local_ai_model and ai_classified_count < AI_MAX_FILES_PER_SCAN and src.suffix.lower() in TEXT_AI_SUFFIXES:
+                        ai_result = classify_with_local_ollama(src, local_ai_model)
+                        ai_classified_count += 1
+                        if ai_result is not None:
+                            cat, confidence = ai_result
+                            classification_source = "local AI"
+                    totals[cat] = totals.get(cat, 0) + 1
+                    bytes_total += st.st_size
+                    if cat == "Other":
+                        continue
+                    digest = None
+                    if st.st_size <= 128 * 1024 * 1024:
+                        if index is not None:
+                            cached = index.execute(
+                                "SELECT sha256 FROM scan_index WHERE root=? AND path=? AND device=? AND inode=? AND size=? AND mtime_ns=?",
+                                (str(root), str(src), st.st_dev, getattr(st, "st_ino", 0), st.st_size, st.st_mtime_ns),
+                            ).fetchone()
+                            if cached and cached[0]:
+                                digest = cached[0]
+                        if digest is None:
+                            digest = sha256_file(src)
+                        fingerprints[str(src)] = digest
+                        if digest in hashes:
+                            duplicate_paths.add(str(src))
+                            duplicate_paths.add(hashes[digest])
+                        else:
+                            hashes[digest] = str(src)
+                        if index is not None:
+                            index.execute(
+                                """INSERT INTO scan_index(root,path,device,inode,size,mtime_ns,sha256,last_seen)
+                                VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(root,path) DO UPDATE SET
+                                device=excluded.device,inode=excluded.inode,size=excluded.size,
+                                mtime_ns=excluded.mtime_ns,sha256=excluded.sha256,last_seen=excluded.last_seen""",
+                                (str(root), str(src), st.st_dev, getattr(st, "st_ino", 0), st.st_size, st.st_mtime_ns, digest, time.time()),
+                            )
+                    dest_dir = root / cat
+                    dest = dest_dir / name
+                    if src.parent == dest_dir:
+                        continue
+                    candidates.append(Candidate(src, dest, st.st_size, st.st_mtime_ns, getattr(st, "st_ino", 0), classification_source=classification_source, confidence=confidence))
+                except (OSError, PermissionError):
                     continue
-                st = src.stat(follow_symlinks=False)
-                if not _is_within(src, root):
-                    continue
-                cat = category_for(src)
-                classification_source = "extension"
-                confidence = 1.0
-                if local_ai_model and ai_classified_count < AI_MAX_FILES_PER_SCAN and src.suffix.lower() in TEXT_AI_SUFFIXES:
-                    ai_result = classify_with_local_ollama(src, local_ai_model)
-                    ai_classified_count += 1
-                    if ai_result is not None:
-                        cat, confidence = ai_result
-                        classification_source = "local AI"
-                totals[cat] = totals.get(cat, 0) + 1
-                bytes_total += st.st_size
-                if cat == "Other":
-                    continue
-                # Exact duplicate detection is advisory; duplicates are never moved automatically.
-                key = f"{st.st_size}"
-                if st.st_size <= 128 * 1024 * 1024:
-                    digest = sha256_file(src)
-                    fingerprints[str(src)] = digest
-                    if digest in hashes:
-                        duplicate_paths.add(str(src))
-                        duplicate_paths.add(hashes[digest])
-                    else:
-                        hashes[digest] = str(src)
-                dest_dir = root / cat
-                dest = dest_dir / name
-                if src.parent == dest_dir:
-                    continue
-                candidates.append(Candidate(src, dest, st.st_size, st.st_mtime_ns, getattr(st, "st_ino", 0), classification_source=classification_source, confidence=confidence))
-            except (OSError, PermissionError):
-                continue
+        if index is not None:
+            index.commit()
+            # Bound stale metadata growth without touching files or other roots.
+            index.execute("DELETE FROM scan_index WHERE root=? AND last_seen<?", (str(root), time.time() - 90 * 86400))
+            index.commit()
+    finally:
+        if index is not None:
+            index.close()
     result = [Candidate(c.source, c.destination, c.size, c.mtime_ns, c.inode,
                         str(c.source) in duplicate_paths, fingerprints.get(str(c.source)),
                         c.classification_source, c.confidence) for c in candidates]
@@ -380,7 +421,7 @@ class App(tk.Tk):
 
     def _scan_worker(self, root, local_ai_model=None):
         try:
-            self.scan_results.put(("ok", scan(root, local_ai_model=local_ai_model)))
+            self.scan_results.put(("ok", scan(root, local_ai_model=local_ai_model, index_path=DB_PATH)))
         except Exception as exc:
             self.scan_results.put(("error", str(exc)))
 
