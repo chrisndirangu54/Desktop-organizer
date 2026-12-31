@@ -39,7 +39,7 @@ The **Use optional local AI** control is off by default. To enable it:
 3. Keep Ollama running, enable the local-AI checkbox, and enter the installed model tag.
 4. Scan and inspect the proposed destinations and confidence labels before approving any move.
 
-When enabled, only eligible UTF-8 text files up to 48 KiB are considered, and only files whose extension initially maps to Documents are sent to the local model. Requests are hard-coded to `127.0.0.1:11434`; the application offers no remote-host setting. Model output must be valid JSON, name an existing category, and report confidence of at least 0.75. Otherwise the deterministic extension-based classification is retained. Binary documents, PDFs, images, and files above the size limit are not sent to the model. The feature is optional and can be disabled at any time.
+When enabled, only eligible UTF-8 text files up to 48 KiB are considered, with a maximum of 25 model requests per scan and an 8-second request timeout, and up to 25 eligible text files per scan are sent to the local model. Requests are hard-coded to `127.0.0.1:11434`; the application offers no remote-host setting. Model output must be valid JSON, name an existing category, and report confidence of at least 0.75. Otherwise the deterministic extension-based classification is retained. Binary documents, PDFs, images, and files above the size limit are not sent to the model. The feature is optional and can be disabled at any time.
 
 Local model inference is not a security boundary: file content is treated as untrusted prompt data, and model classifications can be wrong. Review every proposed destination. The application does not upload file contents to a cloud service.
 
