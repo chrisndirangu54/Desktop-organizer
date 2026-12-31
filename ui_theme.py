@@ -5,6 +5,7 @@ import os
 import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
+from pathlib import Path
 
 # Hanging-file cabinet palette: cool enamel surfaces, dark green ink.
 SURFACE = "#EDF1EF"
@@ -30,6 +31,9 @@ CATEGORY_COLORS = {
     "Code": "#3D4457",
 }
 
+ASSETS = Path(__file__).resolve().parent / "assets"
+ICON_SIZES = (16, 20, 24, 28, 32, 40, 48)
+
 BODY_FONT = "Segoe UI"
 LABEL_FONT = "Bahnschrift"
 
@@ -41,6 +45,8 @@ def enable_high_dpi() -> None:
     try:
         import ctypes
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        # Group under this app in the taskbar rather than under python.exe.
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Tandao.FileIntelligence")
     except (AttributeError, OSError):
         pass
 
@@ -159,15 +165,48 @@ def apply_theme(root: tk.Tk, px) -> None:
     )
 
 
-def category_icons(root: tk.Tk, px) -> dict[str, tk.PhotoImage]:
-    """Small coloured labels that tie each table row to its folder on the rail."""
+def set_app_icon(root: tk.Tk) -> None:
+    """Use the app's own icon in the title bar and taskbar instead of Python's."""
+    try:
+        if os.name == "nt":
+            root.iconbitmap(default=str(ASSETS / "icon.ico"))
+        else:
+            root.iconphoto(True, tk.PhotoImage(master=root, file=ASSETS / "icon.png"))
+    except tk.TclError:
+        pass
+
+
+def load_icons(root: tk.Tk, px) -> dict[str, tk.PhotoImage]:
+    """Cut the icon strip nearest to the display scale into named images.
+
+    Returns an empty dict if the assets are missing, so the app still runs.
+    """
+    wanted = px(16)
+    size = min(ICON_SIZES, key=lambda value: abs(value - wanted))
+    try:
+        strip = tk.PhotoImage(master=root, file=ASSETS / f"icons-{size}.png")
+        names = (ASSETS / "icons.txt").read_text(encoding="utf-8").split("\n")
+    except (OSError, tk.TclError):
+        return {}
     icons = {}
-    width, height, gap = px(8), px(14), px(6)
-    for name, color in CATEGORY_COLORS.items():
-        image = tk.PhotoImage(master=root, width=width + gap, height=height)
-        image.put(color, to=(0, 0, width, height))
+    for index, name in enumerate(filter(None, names)):
+        # Trailing space separates the icon from text; ttk has no gap option.
+        image = tk.PhotoImage(master=root, width=size + px(6), height=size)
+        image.tk.call(image, "copy", strip, "-from", index * size, 0, (index + 1) * size, size, "-to", 0, 0)
         icons[name] = image
     return icons
+
+
+def category_icons(root: tk.Tk, px, icons) -> dict[str, tk.PhotoImage]:
+    """One icon per category, falling back to a coloured label."""
+    result = {}
+    for name, color in CATEGORY_COLORS.items():
+        image = icons.get(name)
+        if image is None:
+            image = tk.PhotoImage(master=root, width=px(14), height=px(14))
+            image.put(color, to=(0, 0, px(8), px(14)))
+        result[name] = image
+    return result
 
 
 class FolderRail(tk.Canvas):
@@ -177,13 +216,14 @@ class FolderRail(tk.Canvas):
     folder is chosen, and fills each folder as its files are moved.
     """
 
-    def __init__(self, parent, categories, px, command):
+    def __init__(self, parent, categories, px, command, icons=None):
         super().__init__(
             parent, height=px(112), bg=SURFACE, highlightthickness=0, takefocus=1,
         )
         self.categories = list(categories)
         self.px = px
         self.command = command
+        self.icons = icons or {}
         self.selected: str | None = None
         self.enabled = True
         self._counts: dict[str, int] | None = None
@@ -314,6 +354,9 @@ class FolderRail(tk.Canvas):
                     left + px(10), (body_top + bottom) // 2, text=f"{count:,}", anchor="w",
                     fill=INK if usable else "#6F7D76", font=self._count_font,
                 )
+            icon = self.icons.get(name if usable else f"{name}/disabled")
+            if icon is not None:
+                self.create_image(right - px(4), (body_top + bottom) // 2, image=icon, anchor="e")
             if focused and index == self._cursor:
                 self.create_rectangle(
                     left + px(3), body_top + px(3), right - px(3), bottom - px(3),

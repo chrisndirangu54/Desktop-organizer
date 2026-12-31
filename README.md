@@ -74,7 +74,7 @@ For developer testing only, install PyInstaller and build locally:
 
 ```powershell
 py -m pip install pyinstaller
-py -m PyInstaller --noconfirm --clean --onedir --windowed --name TandaoFileIntelligence tandao_file_agent.py
+py -m PyInstaller --noconfirm --clean --onedir --windowed --icon assets\icon.ico --add-data "assets;assets" --name TandaoFileIntelligence tandao_file_agent.py
 ```
 
 The application bundle is written to `dist/TandaoFileIntelligence/`. Unsigned third-party executables may receive antivirus or SmartScreen warnings. Do not disable security controls to bypass a detection. The project does not distribute a compiled executable.
@@ -102,6 +102,27 @@ The operation journal is stored at:
 `%LOCALAPPDATA%\TandaoFileIntelligence\history.sqlite3`
 
 File contents are not uploaded to a cloud service. The app has no remote inference endpoint; when optional Ollama classification is enabled, eligible file text is sent only to the loopback Ollama service on this computer.
+
+## Website
+
+The landing page lives in `site/` (Vite and Three.js, hosted on Firebase Hosting).
+
+```powershell
+cd site
+npm install
+npm run dev      # local preview
+npm run build    # production build in site/dist
+npm run deploy   # build, then deploy; choose a project first with: firebase use --add
+```
+
+Set the public address in `site/.env`; canonical, social and sitemap URLs all come from it.
+
+## Credits
+
+- Icons: [Lucide](https://lucide.dev), ISC License.
+- Website laptop: based on [EnergyOS notebook](https://sketchfab.com/3d-models/energyos-notebook-a5483e74a73143cdb3a453ebd167ce06) by cheb_max, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The logo was removed and the screen replaced.
+- Website photos, cropped and colour adjusted: [loose drawers](https://commons.wikimedia.org/wiki/File:2007_2099394562_card_catalog.jpg) by Justin Henry and [card catalogue](https://commons.wikimedia.org/wiki/File:2009_3962573662_card_catalog.jpg) by Stuart Caie, both [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/).
+- Website typeface: Barlow, SIL Open Font License.
 
 ## Project status
 

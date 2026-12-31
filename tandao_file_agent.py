@@ -17,7 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from filesystem_safety import PROTECTED_NAMES, ScanCancelled, validate_root
 from metadata_intelligence import collect_metadata, detect_relationships, recommend_folders, search_metadata, parse_size_mib
-from ui_theme import AMBER, SURFACE, FolderRail, apply_theme, category_icons, enable_high_dpi
+from ui_theme import AMBER, SURFACE, FolderRail, apply_theme, category_icons, enable_high_dpi, load_icons, set_app_icon
 
 APP_NAME = "Tandao File Intelligence"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TandaoFileIntelligence"
@@ -514,7 +514,9 @@ class App(tk.Tk):
     def _build(self):
         px = self._px
         apply_theme(self, px)
-        self.icons = category_icons(self, px)
+        set_app_icon(self)
+        self.ui_icons = load_icons(self, px)
+        self.icons = category_icons(self, px, self.ui_icons)
 
         header = ttk.Frame(self, padding=(px(20), px(16), px(20), px(10)))
         header.pack(fill="x")
@@ -562,9 +564,23 @@ class App(tk.Tk):
         self.history_page = ttk.Frame(self.main_tabs, padding=px(12))
         self.main_tabs.add(self.history_page, text="History")
         self._build_history_panel(self.history_page)
+        for button, name in [
+            (self.choose_button, "choose"), (self.scan_button, "scan"), (self.options_button, "options"),
+            (self.organize_button, "organize"), (self.empty_button, "choose"), (self.undo_button, "undo"),
+            (self.history_undo_button, "undo"), (self.cancel_button, "cancel"),
+            (self.metadata_cancel_button, "cancel"), (self.metadata_index_button, "scan"),
+            (self.metadata_open_button, "choose"), (self.inspect_relationship_button, "search"),
+        ]:
+            self._set_button_icon(button, name)
         self._show_plan()
         self._load_history()
         self._refresh_controls()
+
+    def _set_button_icon(self, button, name):
+        primary = str(button.cget("style")) == "Primary.TButton"
+        image = self.ui_icons.get(f"{name}/white" if primary else name)
+        if image is not None:
+            button.config(image=(image, "disabled", self.ui_icons[f"{name}/disabled"]), compound="left")
 
     def _build_history_panel(self, parent):
         px = self._px
@@ -716,7 +732,7 @@ class App(tk.Tk):
             "<Configure>", lambda event: self.stats_label.config(wraplength=max(event.width - 4, 80)),
         )
 
-        self.rail = FolderRail(parent, CATEGORIES, px, self._filter_changed)
+        self.rail = FolderRail(parent, CATEGORIES, px, self._filter_changed, self.ui_icons)
         self.rail.pack(fill="x", pady=(0, px(6)))
 
         pane = ttk.Frame(parent)

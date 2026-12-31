@@ -1,0 +1,37 @@
+Documents
+Documents/disabled
+Spreadsheets
+Spreadsheets/disabled
+Presentations
+Presentations/disabled
+Images
+Images/disabled
+3D models
+3D models/disabled
+Video
+Video/disabled
+Audio
+Audio/disabled
+Archives
+Archives/disabled
+Code
+Code/disabled
+choose
+choose/disabled
+scan
+scan/disabled
+options
+options/disabled
+undo
+undo/disabled
+organize
+organize/disabled
+search
+search/disabled
+history
+history/disabled
+cancel
+cancel/disabled
+organize/white
+choose/white
+undo/white
