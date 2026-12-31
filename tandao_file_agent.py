@@ -150,10 +150,27 @@ class Journal:
     def close(self):
         self.db.close()
 
-def move_no_replace(source: Path, destination: Path) -> None:
-    """Move without replacing an existing destination; fail closed if hard links are unavailable."""
+def move_no_replace(
+    source: Path,
+    destination: Path,
+    expected_identity: tuple[int, int] | None = None,
+) -> None:
+    """Move without replacement, optionally pinning the source to a scanned inode.
+
+    Creating the destination hard link is atomic and refuses collisions. When
+    an identity is supplied, verify both names still reference the expected
+    device/inode before unlinking the source. This narrows the scan-to-move
+    race: a path swapped after preview is rejected instead of being moved.
+    """
     os.link(source, destination, follow_symlinks=False)
     try:
+        if expected_identity is not None:
+            linked = destination.stat(follow_symlinks=False)
+            current = source.stat(follow_symlinks=False)
+            linked_identity = (linked.st_dev, linked.st_ino)
+            current_identity = (current.st_dev, current.st_ino)
+            if linked_identity != expected_identity or current_identity != expected_identity:
+                raise ValueError("Source identity changed during move; destination link was rolled back.")
         os.unlink(source)
     except Exception:
         try:
@@ -186,7 +203,7 @@ def execute(candidates: list[Candidate], root: Path, journal: Journal) -> tuple[
             if not _is_within(dst.parent, root):
                 raise ValueError("Destination directory escaped selected root.")
             # Atomic hard-link creation refuses an existing destination; unlink source second.
-            move_no_replace(src, dst)
+            move_no_replace(src, dst, expected_identity=(st.st_dev, st.st_ino))
             try:
                 journal.record(batch, src, dst)
             except Exception:
