@@ -76,7 +76,7 @@ The executable is written to `dist/TandaoFileIntelligence.exe`. GitHub Actions a
 - Unknown extensions are left untouched.
 - Hashing is currently limited to files no larger than 128 MiB to bound scan cost. SHA-256 is computed in 1 MiB chunks, with cancellation checks between chunks.
 - Recursive scanning runs on a background worker, reports live file-count progress, and supports cooperative cancellation between files and between SHA-256 chunks. A cancelled scan discards its partial results. An in-flight local Ollama request remains bounded by its 8-second timeout and is not forcibly interrupted; cancellation is observed when that request returns.
-- Classification defaults to deterministic extension-based rules, with optional confidence-gated semantic classification through local Ollama for eligible text files. Semantic full-text search, incremental content indexing, system-tray operation, background watching, and administrator policy management are not yet included.
+- Classification defaults to deterministic extension-based rules, with optional confidence-gated semantic classification through local Ollama for eligible text files. The separate metadata-intelligence module provides filename/path search, extension and size filters, shared-name relationship hints, low-confidence same-folder time clusters, and folder recommendations. It reads filesystem metadata only and never indexes file contents. These relationship and folder suggestions are advisory; they do not trigger file operations. The desktop search panel is not yet integrated. System-tray operation, background watching, and administrator policy management are not yet included.
 
 ## Local data
 
@@ -93,3 +93,17 @@ This is an initial implementation intended for review and testing. Run the test 
 ### Responsiveness and cancellation
 
 Directory scans run in a background worker, report live file-count progress, and support cancellation. A cancelled scan discards its partial results; it cannot be approved or applied. File moves and undo operations also run in background workers and report per-file progress. Cancellation takes effect between files, or between hash chunks during move-time verification; an active atomic filesystem operation is allowed to finish before stopping.
+
+
+## Metadata intelligence (library module)
+
+The `metadata_intelligence.py` module provides privacy-preserving building blocks for local filename/path search and advisory organisation insights:
+
+- Collects file name, extension, parent path, byte size, and modification time only; it never opens file contents.
+- Searches case-insensitively with optional extension and size filters.
+- Detects shared filename stems across different extensions.
+- Identifies low-confidence groups of files modified close together in the same folder; timestamps are a weak signal and must not be treated as proof of project membership.
+- Recommends category grouping only when a folder contains at least three files in a supported category.
+- Skips symlinks and protected directories, and supports cooperative cancellation.
+
+This module is currently an application-library capability; its interactive search panel is a subsequent UI integration step. No recommendation changes the filesystem.
