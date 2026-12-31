@@ -1350,4 +1350,12 @@ class App(tk.Tk):
 
 if __name__ == "__main__":
     APP_DIR.mkdir(parents=True, exist_ok=True)
-    App().mainloop()
+    if "--smoke-test" in sys.argv[1:]:
+        smoke_app = App()
+        try:
+            smoke_app.withdraw()
+            smoke_app.update_idletasks()
+        finally:
+            smoke_app.on_close()
+    else:
+        App().mainloop()
