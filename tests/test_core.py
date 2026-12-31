@@ -134,6 +134,25 @@ class FileAgentTests(unittest.TestCase):
             self.assertIsNone(classify_with_local_ollama(source, "local-model"))
         open_url.assert_not_called()
 
+    def test_scan_uses_confident_local_ai_category_in_preview(self):
+        source = self.root / "notes.txt"
+        source.write_text("Revenue,Cost,Margin\n100,60,40", encoding="utf-8")
+        with patch("tandao_file_agent.classify_with_local_ollama", return_value=("Spreadsheets", 0.91)):
+            plan, totals, _ = scan(self.root, local_ai_model="local-model")
+        self.assertEqual(len(plan), 1)
+        self.assertEqual(plan[0].destination, self.canonical_root / "Spreadsheets" / "notes.txt")
+        self.assertEqual(plan[0].classification_source, "local AI")
+        self.assertEqual(plan[0].confidence, 0.91)
+        self.assertEqual(totals["Spreadsheets"], 1)
+
+    def test_scan_falls_back_to_extension_when_local_ai_unavailable(self):
+        source = self.root / "notes.txt"
+        source.write_text("some text", encoding="utf-8")
+        with patch("tandao_file_agent.classify_with_local_ollama", return_value=None):
+            plan, _, _ = scan(self.root, local_ai_model="local-model")
+        self.assertEqual(plan[0].destination, self.canonical_root / "Documents" / "notes.txt")
+        self.assertEqual(plan[0].classification_source, "extension")
+
     def test_unknown_files_are_not_moved(self):
         source = self.root / "opaque.bin"
         source.write_bytes(b"data")
