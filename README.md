@@ -11,7 +11,7 @@ A local-first Windows desktop organiser that scans a folder, proposes category-b
 - Preview list before any file operation.
 - Explicit approval for selected or all non-duplicate moves.
 - SQLite operation journal and undo of the most recent batch.
-- No file deletion, network access, cloud inference, or automatic startup.
+- No file deletion, cloud inference, or automatic startup. Optional AI uses a local Ollama service on loopback only.
 
 ## Requirements
 
@@ -29,6 +29,19 @@ py tandao_file_agent.py
 ```
 
 Choose a subfolder to organise. The scanner only creates a proposed plan. Review it and select **Approve selected** or **Approve all safe moves** to execute. Duplicate candidates are excluded from bulk approval. **Undo last batch** restores the most recent recorded batch if the original paths are available.
+
+## Optional local semantic classification
+
+The **Use optional local AI** control is off by default. To enable it:
+
+1. Install [Ollama](https://ollama.com/) on the same Windows computer.
+2. In a terminal, download a local model, for example: `ollama pull qwen2.5:3b`.
+3. Keep Ollama running, enable the local-AI checkbox, and enter the installed model tag.
+4. Scan and inspect the proposed destinations and confidence labels before approving any move.
+
+When enabled, only eligible UTF-8 text files up to 48 KiB are considered, and only files whose extension initially maps to Documents are sent to the local model. Requests are hard-coded to `127.0.0.1:11434`; the application offers no remote-host setting. Model output must be valid JSON, name an existing category, and report confidence of at least 0.75. Otherwise the deterministic extension-based classification is retained. Binary documents, PDFs, images, and files above the size limit are not sent to the model. The feature is optional and can be disabled at any time.
+
+Local model inference is not a security boundary: file content is treated as untrusted prompt data, and model classifications can be wrong. Review every proposed destination. The application does not upload file contents to a cloud service.
 
 ## Run tests
 
@@ -60,7 +73,7 @@ The executable is written to `dist/TandaoFileIntelligence.exe`. GitHub Actions a
 - Unknown extensions are left untouched.
 - Hashing is currently limited to files no larger than 128 MiB to bound scan cost.
 - Recursive scanning runs on a background worker so the Tkinter interface remains responsive while a folder is indexed. Progress is currently reported at scan completion rather than as a per-file progress stream; very large scans can still be I/O intensive.
-- Classification is currently deterministic and extension-based. Optional local-LLM classification (for example through a user-installed local inference server), semantic content indexing, system-tray operation, background watching, and administrator policy management are not yet included.
+- Classification defaults to deterministic extension-based rules, with optional confidence-gated semantic classification through local Ollama for eligible text files. Semantic full-text search, incremental content indexing, system-tray operation, background watching, and administrator policy management are not yet included.
 
 ## Local data
 
