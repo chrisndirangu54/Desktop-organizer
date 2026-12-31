@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tandao_file_agent import Candidate, Journal, execute, scan, undo_last, validate_root
+from tandao_file_agent import Journal, execute, scan, undo_last, validate_root
 
 
 class FileAgentTests(unittest.TestCase):
@@ -10,6 +10,7 @@ class FileAgentTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name) / "workspace"
         self.root.mkdir()
+        self.canonical_root = self.root.resolve(strict=True)
         self.db = Path(self.tmp.name) / "history.sqlite3"
         self.journal = Journal(self.db)
 
@@ -22,7 +23,10 @@ class FileAgentTests(unittest.TestCase):
         source.write_text("research", encoding="utf-8")
         plan, totals, size = scan(self.root)
         self.assertEqual(len(plan), 1)
-        self.assertEqual(plan[0].destination, self.root / "Documents" / "paper.pdf")
+        self.assertEqual(
+            plan[0].destination,
+            self.canonical_root / "Documents" / "paper.pdf",
+        )
         self.assertTrue(source.exists())
         self.assertEqual(totals["Documents"], 1)
         self.assertEqual(size, 8)
@@ -43,7 +47,7 @@ class FileAgentTests(unittest.TestCase):
         plan, _, _ = scan(self.root)
         moved, errors = execute(plan, self.root, self.journal)
         self.assertEqual((moved, errors), (1, []))
-        destination = self.root / "Documents" / "notes.txt"
+        destination = self.canonical_root / "Documents" / "notes.txt"
         self.assertTrue(destination.exists())
         restored, errors = undo_last(self.journal, self.root)
         self.assertEqual((restored, errors), (1, []))
@@ -63,7 +67,7 @@ class FileAgentTests(unittest.TestCase):
         source = self.root / "notes.txt"
         source.write_text("source", encoding="utf-8")
         plan, _, _ = scan(self.root)
-        destination = self.root / "Documents"
+        destination = self.canonical_root / "Documents"
         destination.mkdir()
         (destination / "notes.txt").write_text("keep", encoding="utf-8")
         moved, errors = execute(plan, self.root, self.journal)
