@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from pathlib import Path
 
-from tandao_file_agent import Journal, ScanCancelled, classify_with_local_ollama, execute, move_no_replace, scan, undo_last, validate_root
+from tandao_file_agent import Journal, ScanCancelled, classify_with_local_ollama, execute, move_no_replace, scan, sha256_file, undo_last, validate_root
 
 
 class FileAgentTests(unittest.TestCase):
@@ -199,6 +199,28 @@ class FileAgentTests(unittest.TestCase):
         self.assertEqual(moved, 0)
         self.assertIn("content changed since preview", errors[0])
         self.assertTrue(source.exists())
+
+    def test_hashing_can_be_cancelled_between_chunks(self):
+        source = self.root / "large.txt"
+        source.write_bytes(b"x" * 32)
+        cancel = threading.Event()
+
+        class CancellingStream(io.BytesIO):
+            def read(self, size=-1):
+                chunk = super().read(size)
+                if chunk:
+                    cancel.set()
+                return chunk
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                self.close()
+
+        with patch("pathlib.Path.open", return_value=CancellingStream(b"abcdefgh")):
+            with self.assertRaises(ScanCancelled):
+                sha256_file(source, chunk_size=4, cancel_event=cancel)
 
     def test_scan_reports_progress_and_stops_when_cancelled(self):
         (self.root / "one.txt").write_text("one", encoding="utf-8")
