@@ -37,6 +37,9 @@ class OrganizeUiTests(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, "Timed out waiting for background work")
             time.sleep(0.01)
 
+    def test_every_category_has_a_colour(self):
+        self.assertEqual(set(agent.CATEGORIES), set(self.app.icons))
+
     def test_organize_button_is_fully_visible_at_minimum_size(self):
         self.app.geometry("{}x{}".format(*self.app.minsize()))
         self.app.update()
@@ -46,12 +49,14 @@ class OrganizeUiTests(unittest.TestCase):
         bottom = button.winfo_rooty() + button.winfo_height()
         self.assertLessEqual(bottom, self.app.winfo_rooty() + self.app.winfo_height())
 
-    def test_scope_follows_selection_then_folder_and_excludes_duplicates(self):
+    def test_scope_follows_selection_then_folder_and_excludes_name_clashes(self):
+        (self.root / "Documents").mkdir()
+        (self.root / "Documents" / "copy1.txt").write_text("other", encoding="utf-8")
         self.app.include_subfolders.set(True)
         self.app.open_folder(self.root)
         self.settle()
         label = lambda: self.app.organize_button.cget("text")
-        self.assertEqual(label(), "Organize 3 files")
+        self.assertEqual(label(), "Organize 4 files")
         self.app.rail._toggle(self.app.rail.categories.index("Images"))
         self.assertEqual(label(), "Organize 1 file into Images")
         self.app.rail._toggle(self.app.rail.categories.index("Images"))
@@ -66,7 +71,7 @@ class OrganizeUiTests(unittest.TestCase):
     def test_subfolders_are_left_alone_by_default(self):
         self.app.open_folder(self.root)
         self.settle()
-        self.assertEqual(self.app.organize_button.cget("text"), "Organize 2 files")
+        self.assertEqual(self.app.organize_button.cget("text"), "Organize 4 files")
         with patch.object(agent.messagebox, "askyesno", return_value=True):
             self.app.organize_button.invoke()
             self.settle()
@@ -92,7 +97,7 @@ class OrganizeUiTests(unittest.TestCase):
             self.settle()
         self.assertTrue((self.root / "a.pdf").exists())
         self.assertTrue((self.root / "Documents" / "later.pdf").exists())
-        self.assertEqual(self.app.stats_label.cget("text"), "Put back 2 files.")
+        self.assertEqual(self.app.stats_label.cget("text"), "Put back 4 files.")
         self.assertEqual(str(self.app.history_undo_button.cget("state")), "disabled")
 
     def test_organize_then_undo(self):
@@ -108,8 +113,9 @@ class OrganizeUiTests(unittest.TestCase):
             self.settle()
             self.assertTrue((self.root / "Documents" / "a.pdf").exists())
             self.assertTrue((self.root / "Images" / "c.png").exists())
-            self.assertTrue((self.root / "copy1.txt").exists())
-            self.assertIn("Organized 3 files.", self.app.stats_label.cget("text"))
+            self.assertTrue((self.root / "Documents" / "copy1.txt").exists())
+            self.assertTrue((self.root / "Documents" / "copy2.txt").exists())
+            self.assertIn("Organized 5 files.", self.app.stats_label.cget("text"))
             self.app.undo_button.invoke()
             self.settle()
         self.assertTrue((self.root / "a.pdf").exists())

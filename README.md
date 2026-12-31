@@ -6,10 +6,10 @@ A local-first Windows desktop organiser that scans a folder, proposes category-b
 
 - Windows 10/11 desktop interface using Python and Tkinter.
 - Scans loose files in the chosen folder; including subfolders is opt-in. Directory symlinks are never followed.
-- Deterministic file classification by extension.
-- SHA-256 exact-duplicate detection (advisory only).
+- Deterministic file classification by extension: documents, spreadsheets, presentations, images, 3D models, video, audio, archives and code.
+- SHA-256 exact-duplicate detection. Duplicates are labelled and organized like any other file; none are deleted.
 - Preview list before any file operation.
-- One **Organize** button that moves selected files, one category, or every non-duplicate file after confirmation.
+- One **Organize** button that moves selected files, one category, or every listed file after confirmation.
 - Background file-move and undo workers with per-file progress.
 - Background metadata indexing and filename/path search with extension and inclusive minimum/maximum size filters (MiB).
 - Inspectable relationship groups with member-file metadata and evidence explanations.
@@ -33,7 +33,7 @@ py -3 -m venv .venv
 py tandao_file_agent.py
 ```
 
-Select **Choose folder** and pick a subfolder. The app scans it straight away and shows where each file would go; scanning never moves anything. Select **Organize** to move every listed file, click a category folder to organize only that category, or select individual rows first. The button always states how many files it will move, and asks for confirmation. Duplicates, and files whose name is already used in the destination, never move. Files inside subfolders are left alone unless you turn on **Also move files out of subfolders** under **Options**; leave it off for folders that contain projects or apps. The **History** tab lists every organize with its date, folder and files; select one and choose **Undo this organize** to put back just those files, even if you have organized again since. **Undo last organize** restores the most recent recorded batch if the original paths are available.
+Select **Choose folder** and pick a subfolder. The app scans it straight away and shows where each file would go; scanning never moves anything. Select **Organize** to move every listed file, click a category folder to organize only that category, or select individual rows first. The button always states how many files it will move, and asks for confirmation. Exact duplicates are labelled in the list and move with everything else; the app never deletes a copy. Files whose name is already used in the destination never move. Files inside subfolders are left alone unless you turn on **Also move files out of subfolders** under **Options**; leave it off for folders that contain projects or apps. The **History** tab lists every organize with its date, folder and files; select one and choose **Undo this organize** to put back just those files, even if you have organized again since. **Undo last organize** restores the most recent recorded batch if the original paths are available.
 
 ## Optional local semantic classification
 
@@ -89,7 +89,7 @@ The application bundle is written to `dist/TandaoFileIntelligence/`. Unsigned th
 - Moves require same-volume hard-link support. A successful operation is recorded in a local SQLite journal; journal failures trigger a best-effort rollback.
 - Undo refuses to overwrite an occupied original path.
 - Move and undo batches run in background workers with per-file progress. Cancellation is observed between files; move-time hashing also checks cancellation between chunks. The current atomic move or restore is allowed to finish before cancellation takes effect. The interface blocks conflicting scans and operations while a batch is running, and refreshes the preview afterward.
-- Exact duplicate candidates are flagged and never moved.
+- Exact duplicates are labelled and moved under their own names. They are never merged or deleted.
 - Unknown extensions are left untouched.
 - Hashing is currently limited to files no larger than 128 MiB to bound scan cost. SHA-256 is computed in 1 MiB chunks, with cancellation checks between chunks.
 - Recursive scanning runs on a background worker, reports live file-count progress, and supports cooperative cancellation between files and between SHA-256 chunks. A cancelled scan discards its partial results. An in-flight local Ollama request remains bounded by its 8-second timeout and is not forcibly interrupted; cancellation is observed when that request returns.

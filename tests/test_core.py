@@ -36,15 +36,17 @@ class FileAgentTests(unittest.TestCase):
         self.assertEqual(totals["Documents"], 1)
         self.assertEqual(size, 8)
 
-    def test_exact_duplicates_are_flagged(self):
+    def test_exact_duplicates_are_flagged_and_all_copies_move(self):
         (self.root / "a.pdf").write_bytes(b"same")
         (self.root / "b.pdf").write_bytes(b"same")
         plan, _, _ = scan(self.root)
         self.assertEqual(len(plan), 2)
         self.assertTrue(all(item.duplicate for item in plan))
         moved, errors = execute(plan, self.root, self.journal)
-        self.assertEqual(moved, 0)
-        self.assertEqual(len(errors), 2)
+        self.assertEqual(moved, 2)
+        self.assertEqual(errors, [])
+        for name in ("a.pdf", "b.pdf"):
+            self.assertEqual((self.root / "Documents" / name).read_bytes(), b"same")
 
     def test_move_and_undo(self):
         source = self.root / "notes.txt"
@@ -310,6 +312,13 @@ class FileAgentTests(unittest.TestCase):
         self.assertEqual((restored, len(errors)), (0, 1))
         self.assertEqual(source.read_text(encoding="utf-8"), "new")
         self.assertEqual(self.journal.history()[0].remaining, 1)
+
+    def test_3d_models_are_organized(self):
+        for name in ("car.glb", "ROBOT.STEP", "scene.gltf"):
+            (self.root / name).write_text(name, encoding="utf-8")
+        plan, _, _ = scan(self.root)
+        self.assertEqual({c.source.name for c in plan}, {"car.glb", "ROBOT.STEP"})
+        self.assertEqual({c.destination.parent.name for c in plan}, {"3D models"})
 
     def test_name_conflicts_are_flagged_in_preview(self):
         for name, content in [("Documents/a.txt", "kept"), ("a.txt", "new"),
