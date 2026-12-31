@@ -4,9 +4,10 @@ from unittest.mock import patch
 import io
 import json
 import sqlite3
+import threading
 from pathlib import Path
 
-from tandao_file_agent import Journal, classify_with_local_ollama, execute, move_no_replace, scan, undo_last, validate_root
+from tandao_file_agent import Journal, ScanCancelled, classify_with_local_ollama, execute, move_no_replace, scan, undo_last, validate_root
 
 
 class FileAgentTests(unittest.TestCase):
@@ -199,6 +200,18 @@ class FileAgentTests(unittest.TestCase):
         self.assertIn("content changed since preview", errors[0])
         self.assertTrue(source.exists())
 
+    def test_scan_reports_progress_and_stops_when_cancelled(self):
+        (self.root / "one.txt").write_text("one", encoding="utf-8")
+        (self.root / "two.txt").write_text("two", encoding="utf-8")
+        cancel = threading.Event()
+        progress = []
+        def report(count, path):
+            progress.append((count, path))
+            cancel.set()
+        with self.assertRaises(ScanCancelled):
+            scan(self.root, progress=report, cancel_event=cancel)
+        self.assertEqual(progress[0][0], 1)
+        self.assertTrue(progress[0][1].endswith("one.txt") or progress[0][1].endswith("two.txt"))
     def test_unknown_files_are_not_moved(self):
         source = self.root / "opaque.bin"
         source.write_bytes(b"data")
