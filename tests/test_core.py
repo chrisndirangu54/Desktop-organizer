@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from pathlib import Path
 
-from tandao_file_agent import Journal, ScanCancelled, classify_with_local_ollama, execute, move_no_replace, scan, sha256_file, undo_last, validate_root
+from tandao_file_agent import Journal, OperationCancelled, ScanCancelled, classify_with_local_ollama, execute, move_no_replace, scan, sha256_file, undo_last, validate_root
 
 
 class FileAgentTests(unittest.TestCase):
@@ -199,6 +199,57 @@ class FileAgentTests(unittest.TestCase):
         self.assertEqual(moved, 0)
         self.assertIn("content changed since preview", errors[0])
         self.assertTrue(source.exists())
+
+    def test_move_operation_cancels_between_atomic_file_moves(self):
+        first = self.root / "first.txt"
+        second = self.root / "second.txt"
+        first.write_text("first content", encoding="utf-8")
+        second.write_text("different second content", encoding="utf-8")
+        plan, _, _ = scan(self.root)
+        cancel = threading.Event()
+        progress = []
+
+        def report(completed, total, name):
+            progress.append((completed, total, name))
+            if completed == 1:
+                cancel.set()
+
+        with self.assertRaises(OperationCancelled) as caught:
+            execute(plan, self.root, self.journal, progress=report, cancel_event=cancel)
+
+        self.assertEqual(caught.exception.succeeded, 1)
+        self.assertEqual(caught.exception.processed, 1)
+        self.assertEqual(len(progress), 2)
+        self.assertEqual(sum(path.exists() for path in (first, second)), 1)
+        self.assertEqual(sum(path.exists() for path in (
+            self.canonical_root / "Documents" / "first.txt",
+            self.canonical_root / "Documents" / "second.txt",
+        )), 1)
+
+    def test_undo_operation_cancels_between_atomic_restores(self):
+        (self.root / "first.txt").write_text("first content", encoding="utf-8")
+        (self.root / "second.txt").write_text("different second content", encoding="utf-8")
+        plan, _, _ = scan(self.root)
+        moved, errors = execute(plan, self.root, self.journal)
+        self.assertEqual((moved, errors), (2, []))
+        cancel = threading.Event()
+
+        def report(completed, total, name):
+            if completed == 1:
+                cancel.set()
+
+        with self.assertRaises(OperationCancelled) as caught:
+            undo_last(self.journal, self.root, progress=report, cancel_event=cancel)
+
+        self.assertEqual(caught.exception.succeeded, 1)
+        self.assertEqual(caught.exception.processed, 1)
+        self.assertEqual(sum(path.exists() for path in (
+            self.root / "first.txt", self.root / "second.txt",
+        )), 1)
+        self.assertEqual(sum(path.exists() for path in (
+            self.canonical_root / "Documents" / "first.txt",
+            self.canonical_root / "Documents" / "second.txt",
+        )), 1)
 
     def test_hashing_can_be_cancelled_between_chunks(self):
         source = self.root / "large.txt"
