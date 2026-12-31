@@ -313,20 +313,43 @@ def move_no_replace(
         raise
 
 
-def execute(candidates: list[Candidate], root: Path, journal: Journal) -> tuple[int, list[str]]:
+class OperationCancelled(Exception):
+    """Cooperative stop requested between atomic file operations."""
+
+    def __init__(self, succeeded: int, errors: list[str], processed: int):
+        super().__init__("Operation cancelled between files.")
+        self.succeeded = succeeded
+        self.errors = list(errors)
+        self.processed = processed
+
+
+def execute(candidates: list[Candidate], root: Path, journal: Journal,
+            progress=None, cancel_event=None) -> tuple[int, list[str]]:
+    """Move approved candidates with per-file progress and safe cancellation.
+
+    Cancellation is observed between files and during chunked SHA-256 checks.
+    Each individual move remains atomic; a file is never interrupted halfway
+    through the link-and-unlink sequence.
+    """
     root = validate_root(root)
     batch = hashlib.sha256(f"{time.time_ns()}".encode()).hexdigest()[:16]
     moved = 0
+    processed = 0
     errors: list[str] = []
+    total = len(candidates)
     for c in candidates:
+        if cancel_event is not None and cancel_event.is_set():
+            raise OperationCancelled(moved, errors, processed)
         src, dst = c.source, c.destination
+        if progress is not None:
+            progress(processed, total, src.name)
         try:
             if not _is_within(src, root) or not _is_within(dst, root):
                 raise ValueError("Path escaped selected directory.")
             st = src.stat(follow_symlinks=False)
             if src.is_symlink() or not src.is_file() or st.st_size != c.size or st.st_mtime_ns != c.mtime_ns or getattr(st, "st_ino", 0) != c.inode:
                 raise ValueError("File changed since preview; rescan required.")
-            if c.fingerprint and sha256_file(src) != c.fingerprint:
+            if c.fingerprint and sha256_file(src, cancel_event=cancel_event) != c.fingerprint:
                 raise ValueError("File content changed since preview; rescan required.")
             if c.duplicate:
                 raise ValueError("Duplicate candidate requires manual review; not moved.")
@@ -343,17 +366,31 @@ def execute(candidates: list[Candidate], root: Path, journal: Journal) -> tuple[
                 move_no_replace(dst, src)
                 raise
             moved += 1
+        except ScanCancelled:
+            raise OperationCancelled(moved, errors, processed)
         except Exception as exc:
             errors.append(f"{src.name}: {exc}")
+        processed += 1
+        if progress is not None:
+            progress(processed, total, src.name)
     return moved, errors
 
-def undo_last(journal: Journal, root: Path) -> tuple[int, list[str]]:
+
+def undo_last(journal: Journal, root: Path, progress=None,
+              cancel_event=None) -> tuple[int, list[str]]:
+    """Restore the latest batch, supporting cancellation between files."""
     root = validate_root(root)
     rows = journal.last_batch()
     restored = 0
+    processed = 0
     errors = []
+    total = len(rows)
     for op_id, source_s, dest_s in rows:
+        if cancel_event is not None and cancel_event.is_set():
+            raise OperationCancelled(restored, errors, processed)
         src, dst = Path(source_s), Path(dest_s)
+        if progress is not None:
+            progress(processed, total, dst.name)
         try:
             if not _is_within(src, root) or not _is_within(dst, root):
                 raise ValueError("Recorded path is outside selected directory.")
@@ -367,6 +404,9 @@ def undo_last(journal: Journal, root: Path) -> tuple[int, list[str]]:
             restored += 1
         except Exception as exc:
             errors.append(f"{dst.name}: {exc}")
+        processed += 1
+        if progress is not None:
+            progress(processed, total, dst.name)
     return restored, errors
 
 class App(tk.Tk):
