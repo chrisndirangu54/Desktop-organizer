@@ -18,10 +18,17 @@ jobs:
           python-version: "3.12"
       - name: Run unit tests
         run: py -3 -m unittest discover -s tests -v
+      - name: Smoke-test Tkinter desktop initialization
+        run: py -3 tandao_file_agent.py --smoke-test
       - name: Install packager
         run: py -3 -m pip install --upgrade pyinstaller
       - name: Build Windows desktop executable
         run: py -3 -m PyInstaller --noconfirm --clean --onefile --windowed --name TandaoFileIntelligence tandao_file_agent.py
+      - name: Smoke-test packaged Windows executable
+        shell: pwsh
+        run: |
+          & .\dist\TandaoFileIntelligence.exe --smoke-test
+          if ($LASTEXITCODE -ne 0) { throw "Packaged desktop smoke test failed with exit code $LASTEXITCODE" }
       - name: Upload Windows executable
         uses: actions/upload-artifact@v4
         with:
