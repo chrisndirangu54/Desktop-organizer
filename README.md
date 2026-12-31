@@ -5,7 +5,7 @@ A local-first Windows desktop organiser that scans a folder, proposes category-b
 ## v0.1 scope
 
 - Windows 10/11 desktop interface using Python and Tkinter.
-- Recursive scan that does not follow directory symlinks.
+- Scans loose files in the chosen folder; including subfolders is opt-in. Directory symlinks are never followed.
 - Deterministic file classification by extension.
 - SHA-256 exact-duplicate detection (advisory only).
 - Preview list before any file operation.
@@ -33,7 +33,7 @@ py -3 -m venv .venv
 py tandao_file_agent.py
 ```
 
-Select **Choose folder** and pick a subfolder. The app scans it straight away and shows where each file would go; scanning never moves anything. Select **Organize** to move every listed file, click a category folder to organize only that category, or select individual rows first. The button always states how many files it will move, and asks for confirmation. Duplicates never move. **Undo last organize** restores the most recent recorded batch if the original paths are available.
+Select **Choose folder** and pick a subfolder. The app scans it straight away and shows where each file would go; scanning never moves anything. Select **Organize** to move every listed file, click a category folder to organize only that category, or select individual rows first. The button always states how many files it will move, and asks for confirmation. Duplicates, and files whose name is already used in the destination, never move. Files inside subfolders are left alone unless you turn on **Also move files out of subfolders** under **Options**; leave it off for folders that contain projects or apps. **Undo last organize** restores the most recent recorded batch if the original paths are available.
 
 ## Optional local semantic classification
 

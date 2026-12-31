@@ -47,6 +47,7 @@ class OrganizeUiTests(unittest.TestCase):
         self.assertLessEqual(bottom, self.app.winfo_rooty() + self.app.winfo_height())
 
     def test_scope_follows_selection_then_folder_and_excludes_duplicates(self):
+        self.app.include_subfolders.set(True)
         self.app.open_folder(self.root)
         self.settle()
         label = lambda: self.app.organize_button.cget("text")
@@ -62,7 +63,18 @@ class OrganizeUiTests(unittest.TestCase):
         self.app.update()
         self.assertEqual(str(self.app.organize_button.cget("state")), "disabled")
 
+    def test_subfolders_are_left_alone_by_default(self):
+        self.app.open_folder(self.root)
+        self.settle()
+        self.assertEqual(self.app.organize_button.cget("text"), "Organize 2 files")
+        with patch.object(agent.messagebox, "askyesno", return_value=True):
+            self.app.organize_button.invoke()
+            self.settle()
+        self.assertTrue((self.root / "nested" / "c.png").exists())
+        self.assertTrue((self.root / "Documents" / "a.pdf").exists())
+
     def test_organize_then_undo(self):
+        self.app.include_subfolders.set(True)
         self.app.open_folder(self.root)
         self.settle()
         self.assertFalse(self.app.undo_available)
