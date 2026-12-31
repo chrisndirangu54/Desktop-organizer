@@ -23,7 +23,7 @@ jobs:
       - name: Assemble source-based Windows package
         shell: pwsh
         run: |
-          $package = ".\\dist\\TandaoFileIntelligence"
+          $package = ".\dist\TandaoFileIntelligence"
           New-Item -ItemType Directory -Force -Path $package | Out-Null
           Copy-Item tandao_file_agent.py, metadata_intelligence.py, filesystem_safety.py, run-windows.cmd, INSTALL-WINDOWS.txt $package
           $lines = foreach ($file in (Get-ChildItem $package -File | Sort-Object Name)) {
@@ -34,7 +34,7 @@ jobs:
       - name: Smoke-test packaged Windows launcher
         shell: pwsh
         run: |
-          cmd /d /c "dist\\TandaoFileIntelligence\\run-windows.cmd --smoke-test"
+          cmd /d /c "dist\TandaoFileIntelligence\run-windows.cmd --smoke-test"
           if ($LASTEXITCODE -ne 0) { throw "Packaged source launcher smoke test failed with exit code $LASTEXITCODE" }
       - name: Upload source-based Windows package
         uses: actions/upload-artifact@v4
