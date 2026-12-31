@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import queue
+import threading
 import os
 import sqlite3
 import sys
@@ -226,8 +228,11 @@ class App(tk.Tk):
         self.root_dir: Path | None = None
         self.plan: list[Candidate] = []
         self.journal = Journal()
+        self.scan_results = queue.Queue()
+        self.scan_in_progress = False
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self._build()
+        self.after(150, self._poll_scan)
 
     def _build(self):
         style = ttk.Style(self)
@@ -240,7 +245,8 @@ class App(tk.Tk):
         self.path_label = ttk.Label(bar, text="No folder selected")
         self.path_label.pack(side="left", fill="x", expand=True)
         ttk.Button(bar, text="Choose folder", command=self.choose).pack(side="right", padx=4)
-        ttk.Button(bar, text="Scan & preview", command=self.do_scan).pack(side="right", padx=4)
+        self.scan_button = ttk.Button(bar, text="Scan & preview", command=self.do_scan)
+        self.scan_button.pack(side="right", padx=4)
         stats = ttk.Frame(self, padding=(16, 0, 16, 10)); stats.pack(fill="x")
         self.stats_label = ttk.Label(stats, text="Select a folder to begin.", font=("Segoe UI", 10))
         self.stats_label.pack(anchor="w")
@@ -270,16 +276,41 @@ class App(tk.Tk):
     def do_scan(self):
         if not self.root_dir:
             messagebox.showinfo("Choose folder", "Select a folder first."); return
+        if self.scan_in_progress:
+            return
+        self.scan_in_progress = True
+        self.plan = []
+        self.table.delete(*self.table.get_children())
+        self.stats_label.config(text="Scanning folder in background…")
+        self.scan_button.config(state="disabled")
+        self.configure(cursor="watch")
+        threading.Thread(target=self._scan_worker, args=(self.root_dir,), daemon=True).start()
+
+    def _scan_worker(self, root):
         try:
-            self.configure(cursor="watch"); self.update_idletasks()
-            self.plan, totals, size = scan(self.root_dir)
-            self.table.delete(*self.table.get_children())
-            for i, c in enumerate(self.plan):
-                status = "Duplicate — review" if c.duplicate else "Ready for approval"
-                self.table.insert("", "end", iid=str(i), values=(str(c.source), str(c.destination), f"{c.size:,} B", status))
-            self.stats_label.config(text=f"{sum(totals.values()):,} files • {size / (1024**3):.2f} GB • {len(self.plan)} proposed moves • {sum(c.duplicate for c in self.plan)} duplicate candidates")
-        except Exception as exc: messagebox.showerror("Scan failed", str(exc))
-        finally: self.configure(cursor="")
+            self.scan_results.put(("ok", scan(root)))
+        except Exception as exc:
+            self.scan_results.put(("error", str(exc)))
+
+    def _poll_scan(self):
+        try:
+            kind, payload = self.scan_results.get_nowait()
+        except queue.Empty:
+            self.after(150, self._poll_scan)
+            return
+        self.scan_in_progress = False
+        self.scan_button.config(state="normal")
+        self.configure(cursor="")
+        if kind == "error":
+            self.stats_label.config(text="Scan failed.")
+            messagebox.showerror("Scan failed", payload)
+        else:
+            self.plan, totals, size = payload
+            for i, candidate in enumerate(self.plan):
+                status = "Duplicate — review" if candidate.duplicate else "Ready for approval"
+                self.table.insert("", "end", iid=str(i), values=(str(candidate.source), str(candidate.destination), f"{candidate.size:,} B", status))
+            self.stats_label.config(text=f"{sum(totals.values()):,} files • {size / (1024**3):.2f} GB • {len(self.plan)} proposed moves • {sum(item.duplicate for item in self.plan)} duplicate candidates")
+        self.after(150, self._poll_scan)
 
     def _apply(self, items):
         if not items: messagebox.showinfo("Nothing to do", "No eligible moves selected."); return
