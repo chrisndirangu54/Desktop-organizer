@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 import re
-import threading
+from decimal import Decimal, InvalidOperation
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,9 +70,33 @@ def collect_metadata(root: Path, cancel_event=None, progress=None) -> list[FileM
     return records
 
 
+def parse_size_mib(value: str) -> int | None:
+    """Convert a non-negative MiB input to an exact integer byte limit.
+
+    Blank inputs mean no bound. Decimal parsing avoids floating-point rounding
+    around exact byte boundaries.
+    """
+    if not value or not value.strip():
+        return None
+    try:
+        mib = Decimal(value.strip())
+    except InvalidOperation as exc:
+        raise ValueError("Enter a valid size in MiB, or leave the field blank.") from exc
+    if not mib.is_finite() or mib < 0:
+        raise ValueError("File size limits must be finite, non-negative MiB values.")
+    byte_count = int(mib * 1024 * 1024)
+    return byte_count
+
+
 def search_metadata(records: list[FileMetadata], query: str, suffix: str | None = None,
                     min_size: int | None = None, max_size: int | None = None) -> list[FileMetadata]:
-    """Case-insensitive filename/path search with optional extension and size filters."""
+    """Case-insensitive filename/path search with optional extension and byte-size filters."""
+    if min_size is not None and min_size < 0:
+        raise ValueError("Minimum file size cannot be negative.")
+    if max_size is not None and max_size < 0:
+        raise ValueError("Maximum file size cannot be negative.")
+    if min_size is not None and max_size is not None and min_size > max_size:
+        raise ValueError("Minimum file size cannot exceed maximum file size.")
     needle = query.strip().casefold()
     wanted_suffix = suffix.casefold() if suffix else None
     results = []
@@ -123,14 +147,14 @@ def detect_relationships(records: list[FileMetadata], time_window_seconds: int =
                     paths = tuple(sorted((x.path for x in cluster), key=str))
                     key = ("time-cluster", tuple(map(str, paths)))
                     found[key] = Relationship("time-cluster", paths,
-                        f"{len(paths)} files in the same folder were modified within a {time_window_seconds}-second window.", 0.55)
+                        f"{len(paths)} files share a same-folder sequence; each adjacent modification gap is within {time_window_seconds} seconds (the total span may be longer).", 0.55)
                 cluster = []
             cluster.append(item)
         if len(cluster) >= 3:
             paths = tuple(sorted((x.path for x in cluster), key=str))
             key = ("time-cluster", tuple(map(str, paths)))
             found[key] = Relationship("time-cluster", paths,
-                f"{len(paths)} files in the same folder were modified within a {time_window_seconds}-second window.", 0.55)
+                f"{len(paths)} files share a same-folder sequence; each adjacent modification gap is within {time_window_seconds} seconds (the total span may be longer).", 0.55)
     return sorted(found.values(), key=lambda relation: (-relation.confidence, relation.kind, tuple(map(str, relation.paths))))
 
 
