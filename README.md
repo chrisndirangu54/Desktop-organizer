@@ -56,9 +56,9 @@ py -3 -m unittest discover -s tests -v
 
 ## Download and run on Windows
 
-Use GitHub's **Code → Download ZIP** for the `feat/tandao-file-intelligence-v0.1` branch, or download the branch source archive directly:
+Use GitHub's **Code → Download ZIP** for the `main` branch, or download the branch source archive directly:
 
-[Download Tandao File Intelligence source ZIP](https://github.com/chrisndirangu54/Desktop-organizer/archive/refs/heads/feat/tandao-file-intelligence-v0.1.zip)
+[Download Tandao File Intelligence source ZIP](https://github.com/chrisndirangu54/Desktop-organizer/archive/refs/heads/main.zip)
 
 This is GitHub's repository source archive, not a GitHub Actions artifact and not a bundled executable. Extract the ZIP, open the extracted project folder in PowerShell, then run:
 
