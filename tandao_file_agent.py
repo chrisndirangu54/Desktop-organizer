@@ -16,7 +16,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from filesystem_safety import PROTECTED_NAMES, ScanCancelled, validate_root
-from metadata_intelligence import collect_metadata, detect_relationships, recommend_folders, search_metadata
+from metadata_intelligence import collect_metadata, detect_relationships, recommend_folders, search_metadata, parse_size_mib
 
 APP_NAME = "Tandao File Intelligence"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TandaoFileIntelligence"
@@ -420,6 +420,8 @@ class App(tk.Tk):
         self.local_model = tk.StringVar(value="qwen2.5:3b")
         self.metadata_query = tk.StringVar(value="")
         self.metadata_suffix = tk.StringVar(value="All")
+        self.metadata_min_size_mib = tk.StringVar(value="")
+        self.metadata_max_size_mib = tk.StringVar(value="")
         self.metadata_search_after_id = None
         self.metadata_search_pending = False
         self.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -545,6 +547,8 @@ class App(tk.Tk):
         )
         self.metadata_query_entry.pack(side="left", padx=(6, 12))
         self.metadata_query.trace_add("write", self._schedule_metadata_search)
+        self.metadata_min_size_mib.trace_add("write", self._schedule_metadata_search)
+        self.metadata_max_size_mib.trace_add("write", self._schedule_metadata_search)
         self.metadata_query_entry.bind("<Return>", lambda _event: self._start_metadata_search())
         ttk.Label(search_bar, text="Extension").pack(side="left")
         self.metadata_suffix_combo = ttk.Combobox(
@@ -562,9 +566,30 @@ class App(tk.Tk):
             state="disabled",
         )
         self.metadata_open_button.pack(side="left")
+        self.inspect_relationship_button = ttk.Button(
+            search_bar, text="Inspect relationship", command=self._show_selected_relationship,
+            state="disabled",
+        )
+        self.inspect_relationship_button.pack(side="left", padx=(8, 0))
+
+        size_bar = ttk.Frame(parent, padding=(10, 0, 10, 8))
+        size_bar.pack(fill="x")
+        ttk.Label(size_bar, text="Size range (MiB)").pack(side="left")
+        ttk.Label(size_bar, text="Minimum").pack(side="left", padx=(12, 4))
+        self.metadata_min_size_entry = ttk.Entry(
+            size_bar, textvariable=self.metadata_min_size_mib, width=9, state="disabled",
+        )
+        self.metadata_min_size_entry.pack(side="left")
+        ttk.Label(size_bar, text="Maximum").pack(side="left", padx=(12, 4))
+        self.metadata_max_size_entry = ttk.Entry(
+            size_bar, textvariable=self.metadata_max_size_mib, width=9, state="disabled",
+        )
+        self.metadata_max_size_entry.pack(side="left")
+        ttk.Label(size_bar, text="Leave blank for no limit.").pack(side="left", padx=8)
 
         self.intelligence_tabs = ttk.Notebook(parent)
         self.intelligence_tabs.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self.intelligence_tabs.bind("<<NotebookTabChanged>>", lambda _event: self._refresh_controls())
         search_page = ttk.Frame(self.intelligence_tabs)
         self.search_tab_id = str(search_page)
         self.intelligence_tabs.add(search_page, text="Search results")
@@ -608,7 +633,8 @@ class App(tk.Tk):
         self.metadata_relationship_tree.configure(yscrollcommand=relation_scroll.set)
         self.metadata_relationship_tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=(0, 8))
         relation_scroll.pack(side="right", fill="y", padx=(0, 8), pady=(0, 8))
-        self.metadata_relationship_tree.bind("<Double-1>", lambda _event: self._open_selected_metadata_folder())
+        self.metadata_relationship_tree.bind("<Double-1>", lambda _event: self._show_selected_relationship())
+        self.metadata_relationship_tree.bind("<<TreeviewSelect>>", lambda _event: self._refresh_controls())
 
         recommendation_page = ttk.Frame(self.intelligence_tabs)
         self.recommendation_tab_id = str(recommendation_page)
@@ -667,8 +693,18 @@ class App(tk.Tk):
         )
         self.metadata_query_entry.config(state="normal" if search_can_edit else "disabled")
         self.metadata_suffix_combo.config(state="readonly" if search_can_edit else "disabled")
+        self.metadata_min_size_entry.config(state="normal" if search_can_edit else "disabled")
+        self.metadata_max_size_entry.config(state="normal" if search_can_edit else "disabled")
         self.metadata_search_button.config(state="normal" if search_can_edit else "disabled")
         self.metadata_open_button.config(state="normal" if not busy and has_metadata else "disabled")
+        relationship_selected = (
+            has_metadata
+            and str(self.intelligence_tabs.select()) == self.relationship_tab_id
+            and bool(self.metadata_relationship_tree.selection())
+        )
+        self.inspect_relationship_button.config(
+            state="normal" if not busy and relationship_selected else "disabled",
+        )
 
     def _clear_metadata_index(self, status_text):
         self.metadata_records = None
@@ -684,6 +720,8 @@ class App(tk.Tk):
         self.metadata_search_pending = False
         self.metadata_query.set("")
         self.metadata_suffix.set("All")
+        self.metadata_min_size_mib.set("")
+        self.metadata_max_size_mib.set("")
         self.metadata_suffix_combo["values"] = ("All",)
         self.metadata_status_label.config(text=status_text)
         self.metadata_search_summary.config(text="No metadata index loaded.")
@@ -835,6 +873,18 @@ class App(tk.Tk):
         suffix = self.metadata_suffix.get()
         if suffix == "All":
             suffix = None
+        try:
+            min_size = parse_size_mib(self.metadata_min_size_mib.get())
+            max_size = parse_size_mib(self.metadata_max_size_mib.get())
+            if min_size is not None and max_size is not None and min_size > max_size:
+                raise ValueError("Minimum size cannot exceed maximum size.")
+        except ValueError as exc:
+            self.metadata_search_tree.delete(*self.metadata_search_tree.get_children())
+            self.metadata_search_results = []
+            self.metadata_search_summary.config(text="Correct the size limits to view results.")
+            self.metadata_status_label.config(text=str(exc))
+            self._refresh_controls()
+            return
         self.metadata_in_progress = True
         self.metadata_action = "search"
         self.metadata_cancel_event = threading.Event()
@@ -843,7 +893,8 @@ class App(tk.Tk):
         self._refresh_controls()
         threading.Thread(
             target=self._metadata_worker,
-            args=("search", self.root_dir, self.metadata_records, (query, suffix), self.metadata_cancel_event),
+            args=("search", self.root_dir, self.metadata_records,
+                  (query, suffix, min_size, max_size), self.metadata_cancel_event),
             daemon=True,
             name="TandaoMetadataSearch",
         ).start()
@@ -868,9 +919,11 @@ class App(tk.Tk):
                 recommendations = recommend_folders(records)
                 self.metadata_results.put(("indexed", (records, relationships, recommendations)))
             else:
-                query, suffix = filters
-                matches = search_metadata(records, query, suffix=suffix)
-                self.metadata_results.put(("searched", (matches, query, suffix)))
+                query, suffix, min_size, max_size = filters
+                matches = search_metadata(
+                    records, query, suffix=suffix, min_size=min_size, max_size=max_size,
+                )
+                self.metadata_results.put(("searched", (matches, query, suffix, min_size, max_size)))
         except ScanCancelled:
             self.metadata_results.put(("cancelled", None))
         except Exception as exc:
@@ -962,16 +1015,30 @@ class App(tk.Tk):
                           ("Only the first 500 items per insight view are displayed." if len(relationships) > 500 or len(recommendations) > 500 else "")),
                 )
             elif kind == "searched":
-                matches, query, suffix = payload
+                matches, query, suffix, min_size, max_size = payload
                 self._populate_metadata_search(matches)
                 criteria = query.strip() or "all filenames and paths"
                 if suffix:
                     criteria += f" • {suffix}"
+                if min_size is not None:
+                    criteria += f" • min {self._format_metadata_size(min_size)}"
+                if max_size is not None:
+                    criteria += f" • max {self._format_metadata_size(max_size)}"
                 self.metadata_status_label.config(text=f"Metadata search complete: {len(matches):,} matches for {criteria}.")
                 current_suffix = self.metadata_suffix.get()
                 if current_suffix == "All":
                     current_suffix = None
-                query_changed = query != self.metadata_query.get() or suffix != current_suffix
+                try:
+                    current_min = parse_size_mib(self.metadata_min_size_mib.get())
+                    current_max = parse_size_mib(self.metadata_max_size_mib.get())
+                except ValueError:
+                    current_min, current_max = object(), object()
+                query_changed = (
+                    query != self.metadata_query.get()
+                    or suffix != current_suffix
+                    or min_size != current_min
+                    or max_size != current_max
+                )
                 if self.metadata_search_pending or query_changed:
                     self.metadata_search_pending = False
                     self.after(100, self._start_metadata_search)
