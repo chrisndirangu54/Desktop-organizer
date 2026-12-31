@@ -164,8 +164,11 @@ class FileAgentTests(unittest.TestCase):
             second, _, _ = scan(self.root, index_path=index_path)
         hash_file.assert_not_called()
         self.assertEqual(first[0].fingerprint, second[0].fingerprint)
-        with sqlite3.connect(index_path) as db:
+        db = sqlite3.connect(index_path)
+        try:
             columns = {row[1] for row in db.execute("PRAGMA table_info(scan_index)")}
+        finally:
+            db.close()
         self.assertNotIn("content", columns)
         self.assertIn("sha256", columns)
 
@@ -177,7 +180,8 @@ class FileAgentTests(unittest.TestCase):
         source.write_text("after!", encoding="utf-8")
         with patch("tandao_file_agent.sha256_file", wraps=__import__("tandao_file_agent").sha256_file) as hash_file:
             scan(self.root, index_path=index_path)
-        hash_file.assert_called_once_with(source)
+        hash_file.assert_called_once()
+        self.assertEqual(Path(hash_file.call_args.args[0]).resolve(), source.resolve())
 
     def test_cached_fingerprint_does_not_bypass_move_time_revalidation(self):
         source = self.root / "notes.txt"
