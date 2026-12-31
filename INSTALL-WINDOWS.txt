@@ -1,0 +1,49 @@
+Tandao File Intelligence — Windows 10/11 x64
+================================================
+
+INSTALL / FIRST RUN
+1. Download the GitHub Actions artifact named:
+   TandaoFileIntelligence-windows-x64
+2. The download is a ZIP archive. Right-click it and choose "Extract All".
+3. Open the extracted folder.
+4. Read SHA256SUMS.txt and verify the executable in PowerShell:
+
+   Get-FileHash .\TandaoFileIntelligence.exe -Algorithm SHA256
+
+   Compare the Hash value with the SHA256 value in SHA256SUMS.txt.
+5. Double-click TandaoFileIntelligence.exe.
+
+IMPORTANT
+- This build targets 64-bit Windows 10/11.
+- The application is not code-signed yet. Windows SmartScreen may show
+  "Windows protected your PC" or an unknown-publisher warning. This is a
+  reputation/signature warning, not proof of malware. Verify the SHA-256
+  checksum and that you downloaded this artifact from the official repository
+  before deciding whether to use "More info" -> "Run anyway".
+- Do not disable Microsoft Defender or other security protection globally.
+- If the file is blocked by Windows after verification, right-click the EXE,
+  choose Properties, and use "Unblock" only if that checkbox is present.
+- Extract the ZIP to a normal writable folder such as Downloads or Documents.
+  Do not run the EXE from inside the ZIP preview.
+- No administrator privileges are required.
+- Choose a working subfolder inside the application. Do not select a drive
+  root or Windows/system folder.
+
+TROUBLESHOOTING
+- "This app can't run on your PC": confirm System type says 64-bit operating
+  system, x64-based processor. This download is not for 32-bit Windows or ARM.
+- "Windows protected your PC": verify the checksum and source as described
+  above; the executable is currently unsigned.
+- "Windows cannot access the specified device, path, or file": extract the
+  ZIP to a local writable folder, verify the EXE exists, and check Windows
+  file Properties for a block mark.
+- If the program opens and closes, run it from PowerShell in the extracted
+  directory to see startup diagnostics:
+
+    .\TandaoFileIntelligence.exe
+
+  Then share the exact error text. Do not send private file contents.
+
+PROJECT
+https://github.com/chrisndirangu54/Desktop-organizer
+Pull request: https://github.com/chrisndirangu54/Desktop-organizer/pull/1
