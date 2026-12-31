@@ -1,12 +1,15 @@
-name: Tandao File Intelligence tests
+name: Tandao File Intelligence CI
 
 on:
   push:
     branches: ["main", "feat/tandao-file-intelligence-v0.1"]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  test:
+  test-and-package:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,3 +18,14 @@ jobs:
           python-version: "3.12"
       - name: Run unit tests
         run: py -3 -m unittest discover -s tests -v
+      - name: Install packager
+        run: py -3 -m pip install --upgrade pyinstaller
+      - name: Build Windows desktop executable
+        run: py -3 -m PyInstaller --noconfirm --clean --onefile --windowed --name TandaoFileIntelligence tandao_file_agent.py
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: TandaoFileIntelligence-windows-x64
+          path: dist/TandaoFileIntelligence.exe
+          if-no-files-found: error
+          retention-days: 14
