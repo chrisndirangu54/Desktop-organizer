@@ -56,7 +56,17 @@ py -3 -m unittest discover -s tests -v
 
 ## Download and run on Windows
 
-Download the `TandaoFileIntelligence-windows-source` artifact from a successful GitHub Actions run. Extract the ZIP, open the extracted folder, and double-click `run-windows.cmd`. The launcher requires Python 3.10+ with Tkinter and has no third-party runtime dependencies. The artifact includes `INSTALL-WINDOWS.txt` and `SHA256SUMS.txt` for source-file verification. This source-based package does not bundle a compiled executable; it is the default distribution because it avoids shipping a self-extracting binary that may trigger antivirus heuristics. Do not disable Defender or restore quarantined files to work around a detection. See [INSTALL-WINDOWS.txt](INSTALL-WINDOWS.txt) for setup and troubleshooting.
+Use GitHub's **Code → Download ZIP** for the `feat/tandao-file-intelligence-v0.1` branch, or download the branch source archive directly:
+
+[Download Tandao File Intelligence source ZIP](https://github.com/chrisndirangu54/Desktop-organizer/archive/refs/heads/feat/tandao-file-intelligence-v0.1.zip)
+
+This is GitHub's repository source archive, not a GitHub Actions artifact and not a bundled executable. Extract the ZIP, open the extracted project folder in PowerShell, then run:
+
+```powershell
+py -3 tandao_file_agent.py
+```
+
+Python 3.10 or newer with Tkinter is required. The app has no third-party runtime dependencies. If the `py` launcher is unavailable, install Python from [python.org](https://www.python.org/downloads/windows/) with Tcl/Tk support. Do not bypass a browser or antivirus warning; report the exact detection name for investigation.
 
 ## Optional local executable build
 
@@ -67,8 +77,8 @@ py -m pip install pyinstaller
 py -m PyInstaller --noconfirm --clean --onedir --windowed --name TandaoFileIntelligence tandao_file_agent.py
 ```
 
-The application bundle is written to `dist/TandaoFileIntelligence/`. Unsigned third-party executables may receive antivirus or SmartScreen warnings; do not disable security controls to bypass a detection. The default GitHub Actions artifact is the source-based package, not this executable.
-
+The application bundle is written to `dist/TandaoFileIntelligence/`. Unsigned third-party executables may receive antivirus or SmartScreen warnings. Do not disable security controls to bypass a detection. The project does not distribute a compiled executable.
+ 
 ## Safety model and limitations
 
 - Select a specific working folder; filesystem roots, the profile root, and well-known Windows system directory names are rejected.
