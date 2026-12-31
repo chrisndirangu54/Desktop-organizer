@@ -632,10 +632,10 @@ class App(tk.Tk):
         self.metadata_recommendation_tree.bind("<Double-1>", lambda _event: self._open_selected_metadata_folder())
 
     def _refresh_controls(self):
-        busy = self.scan_in_progress or self.operation_in_progress
+        busy = self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress
         normal = "disabled" if busy else "normal"
         self.choose_button.config(state=normal)
-        self.scan_button.config(state=normal if self.root_dir else "disabled")
+        self.scan_button.config(state=normal if not busy and self.root_dir else "disabled")
         self.cancel_button.config(state="normal" if self.scan_in_progress else "disabled")
         self.ai_checkbox.config(state=normal)
         self.ai_model_entry.config(state=normal)
@@ -974,7 +974,7 @@ class App(tk.Tk):
             messagebox.showerror("Cannot open folder", str(exc))
 
     def _apply(self, items):
-        if self.scan_in_progress or self.operation_in_progress:
+        if self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress:
             return
         if not items:
             messagebox.showinfo("Nothing to do", "No eligible moves selected.")
@@ -1099,7 +1099,7 @@ class App(tk.Tk):
         self._apply([c for c in self.plan if not c.duplicate])
 
     def undo(self):
-        if self.scan_in_progress or self.operation_in_progress:
+        if self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress:
             return
         if not self.root_dir:
             messagebox.showinfo("Choose folder", "Select the folder containing the previous batch.")
