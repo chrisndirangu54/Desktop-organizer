@@ -12,7 +12,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from tandao_file_agent import PROTECTED_NAMES, ScanCancelled, validate_root
+from filesystem_safety import PROTECTED_NAMES, ScanCancelled, validate_root
 
 
 @dataclass(frozen=True)
