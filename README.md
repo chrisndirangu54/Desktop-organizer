@@ -1,0 +1,75 @@
+# Tandao File Intelligence
+
+A local-first Windows desktop organiser that scans a folder, proposes category-based moves, and waits for explicit approval before changing files.
+
+## v0.1 scope
+
+- Windows 10/11 desktop interface using Python and Tkinter.
+- Recursive scan that does not follow directory symlinks.
+- Deterministic file classification by extension.
+- SHA-256 exact-duplicate detection (advisory only).
+- Preview list before any file operation.
+- Explicit approval for selected or all non-duplicate moves.
+- SQLite operation journal and undo of the most recent batch.
+- No file deletion, network access, cloud inference, or automatic startup.
+
+## Requirements
+
+- Python 3.10 or newer.
+- Tkinter (included with standard Windows Python installations).
+
+There are no third-party runtime dependencies.
+
+## Run from source
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+py tandao_file_agent.py
+```
+
+Choose a subfolder to organise. The scanner only creates a proposed plan. Review it and select **Approve selected** or **Approve all safe moves** to execute. Duplicate candidates are excluded from bulk approval. **Undo last batch** restores the most recent recorded batch if the original paths are available.
+
+## Run tests
+
+```powershell
+py -3 -m unittest discover -s tests -v
+```
+
+## Build a Windows executable
+
+Install PyInstaller in the active environment, then run:
+
+```powershell
+py -m pip install pyinstaller
+py -m PyInstaller --noconfirm --clean --onefile --windowed --name TandaoFileIntelligence tandao_file_agent.py
+```
+
+The executable is written to `dist/TandaoFileIntelligence.exe`.
+
+## Safety model and limitations
+
+- Select a specific working folder; filesystem roots, the profile root, and well-known Windows system directory names are rejected.
+- Files and destinations are checked to remain inside the selected folder.
+- Symlinks are skipped; the scanner does not follow directory symlinks.
+- The preview records file size, modification time and inode. These are rechecked immediately before a move.
+- Existing destinations are never overwritten. A collision is reported.
+- Moves use same-volume rename semantics. A successful operation is recorded in a local SQLite journal.
+- Undo refuses to overwrite an occupied original path.
+- Exact duplicate candidates are flagged and never included in bulk approval.
+- Unknown extensions are left untouched.
+- Hashing is currently limited to files no larger than 128 MiB to bound scan cost.
+- The initial UI performs scans on the UI thread; very large trees may temporarily make the window unresponsive. A background worker and incremental index are planned for a later release.
+- This v0.1 release does not include semantic/local-LLM classification, content indexing, system-tray operation, background watching, or administrator policy management.
+
+## Local data
+
+The operation journal is stored at:
+
+`%LOCALAPPDATA%\TandaoFileIntelligence\history.sqlite3`
+
+File contents are not uploaded or transmitted. The app does not make network requests.
+
+## Project status
+
+This is an initial implementation intended for review and testing. Run the test suite and validate on representative copies of your own folders before organising important data. Keep an independent backup.
