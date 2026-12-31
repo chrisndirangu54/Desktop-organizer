@@ -59,8 +59,8 @@ The executable is written to `dist/TandaoFileIntelligence.exe`.
 - Exact duplicate candidates are flagged and never included in bulk approval.
 - Unknown extensions are left untouched.
 - Hashing is currently limited to files no larger than 128 MiB to bound scan cost.
-- The initial UI performs scans on the UI thread; very large trees may temporarily make the window unresponsive. A background worker and incremental index are planned for a later release.
-- This v0.1 release does not include semantic/local-LLM classification, content indexing, system-tray operation, background watching, or administrator policy management.
+- Recursive scanning runs on a background worker so the Tkinter interface remains responsive while a folder is indexed. Progress is currently reported at scan completion rather than as a per-file progress stream; very large scans can still be I/O intensive.
+- Classification is currently deterministic and extension-based. Optional local-LLM classification (for example through a user-installed local inference server), semantic content indexing, system-tray operation, background watching, and administrator policy management are not yet included.
 
 ## Local data
 
