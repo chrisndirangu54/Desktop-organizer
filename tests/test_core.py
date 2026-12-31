@@ -63,6 +63,18 @@ class FileAgentTests(unittest.TestCase):
         self.assertEqual(moved, 0)
         self.assertIn("changed since preview", errors[0])
 
+    def test_content_change_with_restored_metadata_is_rejected(self):
+        source = self.root / "notes.txt"
+        source.write_text("before", encoding="utf-8")
+        plan, _, _ = scan(self.root)
+        original_stat = source.stat()
+        source.write_text("after!", encoding="utf-8")
+        import os
+        os.utime(source, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+        moved, errors = execute(plan, self.root, self.journal)
+        self.assertEqual(moved, 0)
+        self.assertIn("content changed since preview", errors[0])
+
     def test_existing_destination_is_not_overwritten(self):
         source = self.root / "notes.txt"
         source.write_text("source", encoding="utf-8")
