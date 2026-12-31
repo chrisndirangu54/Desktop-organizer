@@ -10,6 +10,8 @@ A local-first Windows desktop organiser that scans a folder, proposes category-b
 - SHA-256 exact-duplicate detection (advisory only).
 - Preview list before any file operation.
 - Explicit approval for selected or all non-duplicate moves.
+- Background file-move and undo workers with per-file progress.
+- Cooperative cancellation between files; each individual file operation completes atomically.
 - SQLite operation journal and undo of the most recent batch.
 - No file deletion, cloud inference, or automatic startup. Optional AI uses a local Ollama service on loopback only.
 
@@ -69,6 +71,7 @@ The executable is written to `dist/TandaoFileIntelligence.exe`. GitHub Actions a
 - Destination creation uses an atomic no-replace hard-link operation followed by source unlink; collisions cannot silently overwrite an existing file. Immediately before unlinking, the destination and source are checked against the device/inode captured during preview, rejecting path swaps detected during the move. Filesystems that do not support same-volume hard links fail closed.
 - Moves require same-volume hard-link support. A successful operation is recorded in a local SQLite journal; journal failures trigger a best-effort rollback.
 - Undo refuses to overwrite an occupied original path.
+- Move and undo batches run in background workers with per-file progress. Cancellation is observed between files; move-time hashing also checks cancellation between chunks. The current atomic move or restore is allowed to finish before cancellation takes effect. The interface blocks conflicting scans and operations while a batch is running, and refreshes the preview afterward.
 - Exact duplicate candidates are flagged and never included in bulk approval.
 - Unknown extensions are left untouched.
 - Hashing is currently limited to files no larger than 128 MiB to bound scan cost. SHA-256 is computed in 1 MiB chunks, with cancellation checks between chunks.
@@ -81,9 +84,12 @@ The operation journal is stored at:
 
 `%LOCALAPPDATA%\TandaoFileIntelligence\history.sqlite3`
 
-File contents are not uploaded or transmitted. The app does not make network requests.
+File contents are not uploaded to a cloud service. The app has no remote inference endpoint; when optional Ollama classification is enabled, eligible file text is sent only to the loopback Ollama service on this computer.
 
 ## Project status
 
 This is an initial implementation intended for review and testing. Run the test suite and validate on representative copies of your own folders before organising important data. Keep an independent backup.
-\n### Scan responsiveness\n\nDirectory scans run in a background worker, report live file-count progress, and support cancellation. A cancelled scan discards its partial results; it cannot be approved or applied.\n
+
+### Responsiveness and cancellation
+
+Directory scans run in a background worker, report live file-count progress, and support cancellation. A cancelled scan discards its partial results; it cannot be approved or applied. File moves and undo operations also run in background workers and report per-file progress. Cancellation takes effect between files, or between hash chunks during move-time verification; an active atomic filesystem operation is allowed to finish before stopping.
