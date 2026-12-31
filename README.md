@@ -45,7 +45,7 @@ py -m pip install pyinstaller
 py -m PyInstaller --noconfirm --clean --onefile --windowed --name TandaoFileIntelligence tandao_file_agent.py
 ```
 
-The executable is written to `dist/TandaoFileIntelligence.exe`.
+The executable is written to `dist/TandaoFileIntelligence.exe`. GitHub Actions also builds a Windows x64 executable after tests pass and uploads it as the `TandaoFileIntelligence-windows-x64` workflow artifact (14-day retention); open the successful workflow run and download its Artifacts section.
 
 ## Safety model and limitations
 
