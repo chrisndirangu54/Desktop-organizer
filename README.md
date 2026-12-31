@@ -56,18 +56,18 @@ py -3 -m unittest discover -s tests -v
 
 ## Download and run on Windows
 
-Download the `TandaoFileIntelligence-windows-x64` artifact from a successful GitHub Actions run. GitHub delivers artifacts as ZIP archives: use **Extract All** before launching the executable; do not run it from the ZIP preview. The artifact includes `INSTALL-WINDOWS.txt` and `SHA256SUMS.txt` with the executable checksum. This build targets 64-bit Windows 10/11 and is not currently code-signed, so SmartScreen may display an unknown-publisher warning. Verify the checksum and repository source before deciding whether to proceed. Do not disable Defender globally. See [INSTALL-WINDOWS.txt](INSTALL-WINDOWS.txt) for first-run steps and troubleshooting.
+Download the `TandaoFileIntelligence-windows-source` artifact from a successful GitHub Actions run. Extract the ZIP, open the extracted folder, and double-click `run-windows.cmd`. The launcher requires Python 3.10+ with Tkinter and has no third-party runtime dependencies. The artifact includes `INSTALL-WINDOWS.txt` and `SHA256SUMS.txt` for source-file verification. This source-based package does not bundle a compiled executable; it is the default distribution because it avoids shipping a self-extracting binary that may trigger antivirus heuristics. Do not disable Defender or restore quarantined files to work around a detection. See [INSTALL-WINDOWS.txt](INSTALL-WINDOWS.txt) for setup and troubleshooting.
 
-## Build a Windows executable
+## Optional local executable build
 
-Install PyInstaller in the active environment, then run:
+For developer testing only, install PyInstaller and build locally:
 
 ```powershell
 py -m pip install pyinstaller
-py -m PyInstaller --noconfirm --clean --onefile --windowed --name TandaoFileIntelligence tandao_file_agent.py
+py -m PyInstaller --noconfirm --clean --onedir --windowed --name TandaoFileIntelligence tandao_file_agent.py
 ```
 
-The executable is written to `dist/TandaoFileIntelligence.exe`. GitHub Actions also builds a Windows x64 executable after tests pass and uploads it as the `TandaoFileIntelligence-windows-x64` workflow artifact (14-day retention); open the successful workflow run and download its Artifacts section.
+The application bundle is written to `dist/TandaoFileIntelligence/`. Unsigned third-party executables may receive antivirus or SmartScreen warnings; do not disable security controls to bypass a detection. The default GitHub Actions artifact is the source-based package, not this executable.
 
 ## Safety model and limitations
 
