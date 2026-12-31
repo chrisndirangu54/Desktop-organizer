@@ -1,0 +1,291 @@
+"""Tandao File Intelligence Agent — safe, local-first Windows organiser."""
+from __future__ import annotations
+
+import hashlib
+import os
+import sqlite3
+import sys
+import time
+import tkinter as tk
+from dataclasses import dataclass
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+APP_NAME = "Tandao File Intelligence"
+APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TandaoFileIntelligence"
+DB_PATH = APP_DIR / "history.sqlite3"
+CATEGORIES = {
+    "Documents": {".pdf", ".doc", ".docx", ".odt", ".rtf", ".txt", ".md"},
+    "Spreadsheets": {".xls", ".xlsx", ".csv", ".ods"},
+    "Presentations": {".ppt", ".pptx", ".odp"},
+    "Images": {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".svg"},
+    "Video": {".mp4", ".mov", ".mkv", ".avi", ".webm"},
+    "Audio": {".mp3", ".wav", ".flac", ".m4a", ".ogg"},
+    "Archives": {".zip", ".7z", ".rar", ".tar", ".gz"},
+    "Code": {".py", ".js", ".ts", ".tsx", ".jsx", ".html", ".css", ".java", ".c", ".cpp", ".go", ".rs", ".json", ".yml", ".yaml"},
+}
+PROTECTED_NAMES = {"windows", "program files", "program files (x86)", "programdata", "$recycle.bin", "system volume information"}
+
+@dataclass(frozen=True)
+class Candidate:
+    source: Path
+    destination: Path
+    size: int
+    mtime_ns: int
+    inode: int
+    duplicate: bool = False
+
+def _is_within(path: Path, root: Path) -> bool:
+    try:
+        path.resolve(strict=False).relative_to(root.resolve(strict=True))
+        return True
+    except (ValueError, OSError):
+        return False
+
+def validate_root(root: Path) -> Path:
+    root = root.expanduser().resolve(strict=True)
+    if not root.is_dir() or root.is_symlink():
+        raise ValueError("Choose an existing, non-symlink directory.")
+    if root.parent == root or root.name.lower() in PROTECTED_NAMES:
+        raise ValueError("This directory is protected.")
+    if root == Path.home().resolve() or root in (Path("C:/").resolve(), Path("C:/Windows").resolve()):
+        raise ValueError("Choose a subfolder, not a system or profile root.")
+    return root
+
+def category_for(path: Path) -> str:
+    ext = path.suffix.lower()
+    for category, extensions in CATEGORIES.items():
+        if ext in extensions:
+            return category
+    return "Other"
+
+def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(chunk_size):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+def scan(root: Path) -> tuple[list[Candidate], dict[str, int], int]:
+    root = validate_root(root)
+    candidates: list[Candidate] = []
+    hashes: dict[str, str] = {}
+    duplicate_paths: set[str] = set()
+    totals: dict[str, int] = {}
+    bytes_total = 0
+    for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
+        base = Path(current)
+        dirs[:] = [d for d in dirs if not (base / d).is_symlink() and d.lower() not in PROTECTED_NAMES]
+        for name in files:
+            src = base / name
+            try:
+                if src.is_symlink() or not src.is_file():
+                    continue
+                st = src.stat(follow_symlinks=False)
+                if not _is_within(src, root):
+                    continue
+                cat = category_for(src)
+                totals[cat] = totals.get(cat, 0) + 1
+                bytes_total += st.st_size
+                if cat == "Other":
+                    continue
+                # Exact duplicate detection is advisory; duplicates are never moved automatically.
+                key = f"{st.st_size}"
+                if st.st_size <= 128 * 1024 * 1024:
+                    digest = sha256_file(src)
+                    if digest in hashes:
+                        duplicate_paths.add(str(src))
+                        duplicate_paths.add(hashes[digest])
+                    else:
+                        hashes[digest] = str(src)
+                dest_dir = root / cat
+                dest = dest_dir / name
+                if src.parent == dest_dir:
+                    continue
+                candidates.append(Candidate(src, dest, st.st_size, st.st_mtime_ns, getattr(st, "st_ino", 0)))
+            except (OSError, PermissionError):
+                continue
+    result = [Candidate(c.source, c.destination, c.size, c.mtime_ns, c.inode,
+                        str(c.source) in duplicate_paths) for c in candidates]
+    return result, totals, bytes_total
+
+class Journal:
+    def __init__(self, db_path: Path = DB_PATH):
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(db_path)
+        self.db.execute("""CREATE TABLE IF NOT EXISTS operations (
+            id INTEGER PRIMARY KEY, batch TEXT NOT NULL, source TEXT NOT NULL,
+            destination TEXT NOT NULL, status TEXT NOT NULL, created REAL NOT NULL,
+            undone INTEGER NOT NULL DEFAULT 0)""")
+        self.db.commit()
+
+    def record(self, batch: str, src: Path, dst: Path) -> None:
+        self.db.execute("INSERT INTO operations(batch,source,destination,status,created) VALUES(?,?,?,?,?)",
+                        (batch, str(src), str(dst), "moved", time.time()))
+        self.db.commit()
+
+    def last_batch(self):
+        row = self.db.execute("SELECT batch FROM operations WHERE status='moved' AND undone=0 ORDER BY id DESC LIMIT 1").fetchone()
+        if not row:
+            return []
+        return self.db.execute("SELECT id,source,destination FROM operations WHERE batch=? AND status='moved' AND undone=0 ORDER BY id DESC", row).fetchall()
+
+    def mark_undone(self, op_id: int) -> None:
+        self.db.execute("UPDATE operations SET undone=1 WHERE id=?", (op_id,))
+        self.db.commit()
+
+    def close(self):
+        self.db.close()
+
+def execute(candidates: list[Candidate], root: Path, journal: Journal) -> tuple[int, list[str]]:
+    root = validate_root(root)
+    batch = hashlib.sha256(f"{time.time_ns()}".encode()).hexdigest()[:16]
+    moved = 0
+    errors: list[str] = []
+    for c in candidates:
+        src, dst = c.source, c.destination
+        try:
+            if not _is_within(src, root) or not _is_within(dst, root):
+                raise ValueError("Path escaped selected directory.")
+            st = src.stat(follow_symlinks=False)
+            if src.is_symlink() or not src.is_file() or st.st_size != c.size or st.st_mtime_ns != c.mtime_ns or getattr(st, "st_ino", 0) != c.inode:
+                raise ValueError("File changed since preview; rescan required.")
+            if c.duplicate:
+                raise ValueError("Duplicate candidate requires manual review; not moved.")
+            if dst.exists():
+                raise FileExistsError(f"Destination already exists: {dst}")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if not _is_within(dst.parent, root):
+                raise ValueError("Destination directory escaped selected root.")
+            # os.rename is atomic on the same volume and does not overwrite on Windows.
+            os.rename(src, dst)
+            try:
+                journal.record(batch, src, dst)
+            except Exception:
+                os.rename(dst, src)
+                raise
+            moved += 1
+        except Exception as exc:
+            errors.append(f"{src.name}: {exc}")
+    return moved, errors
+
+def undo_last(journal: Journal, root: Path) -> tuple[int, list[str]]:
+    root = validate_root(root)
+    rows = journal.last_batch()
+    restored = 0
+    errors = []
+    for op_id, source_s, dest_s in rows:
+        src, dst = Path(source_s), Path(dest_s)
+        try:
+            if not _is_within(src, root) or not _is_within(dst, root):
+                raise ValueError("Recorded path is outside selected directory.")
+            if not dst.is_file() or dst.is_symlink():
+                raise FileNotFoundError("Moved file is missing or is not a regular file.")
+            if src.exists():
+                raise FileExistsError("Original path is occupied; refusing to overwrite.")
+            src.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(dst, src)
+            journal.mark_undone(op_id)
+            restored += 1
+        except Exception as exc:
+            errors.append(f"{dst.name}: {exc}")
+    return restored, errors
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title(APP_NAME)
+        self.geometry("1050x680")
+        self.minsize(820, 540)
+        self.root_dir: Path | None = None
+        self.plan: list[Candidate] = []
+        self.journal = Journal()
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        self._build()
+
+    def _build(self):
+        style = ttk.Style(self)
+        try: style.theme_use("vista")
+        except tk.TclError: pass
+        top = ttk.Frame(self, padding=16); top.pack(fill="x")
+        ttk.Label(top, text=APP_NAME, font=("Segoe UI", 20, "bold")).pack(anchor="w")
+        ttk.Label(top, text="Local-first file organisation • Preview before every change").pack(anchor="w", pady=(2, 12))
+        bar = ttk.Frame(top); bar.pack(fill="x")
+        self.path_label = ttk.Label(bar, text="No folder selected")
+        self.path_label.pack(side="left", fill="x", expand=True)
+        ttk.Button(bar, text="Choose folder", command=self.choose).pack(side="right", padx=4)
+        ttk.Button(bar, text="Scan & preview", command=self.do_scan).pack(side="right", padx=4)
+        stats = ttk.Frame(self, padding=(16, 0, 16, 10)); stats.pack(fill="x")
+        self.stats_label = ttk.Label(stats, text="Select a folder to begin.", font=("Segoe UI", 10))
+        self.stats_label.pack(anchor="w")
+        pane = ttk.Frame(self, padding=(16, 0, 16, 10)); pane.pack(fill="both", expand=True)
+        cols = ("source", "destination", "size", "status")
+        self.table = ttk.Treeview(pane, columns=cols, show="headings", selectmode="extended")
+        for col, title, width in [("source","Current location",330),("destination","Proposed location",330),("size","Size",90),("status","Review",150)]:
+            self.table.heading(col, text=title); self.table.column(col, width=width, anchor="w")
+        scroll = ttk.Scrollbar(pane, orient="vertical", command=self.table.yview)
+        self.table.configure(yscrollcommand=scroll.set)
+        self.table.pack(side="left", fill="both", expand=True); scroll.pack(side="right", fill="y")
+        actions = ttk.Frame(self, padding=16); actions.pack(fill="x")
+        ttk.Button(actions, text="Approve selected", command=self.approve_selected).pack(side="left")
+        ttk.Button(actions, text="Approve all safe moves", command=self.approve_all).pack(side="left", padx=8)
+        ttk.Button(actions, text="Undo last batch", command=self.undo).pack(side="left")
+        ttk.Label(actions, text="Duplicates are flagged and excluded from bulk moves.", foreground="#9a5b00").pack(side="right")
+
+    def choose(self):
+        selected = filedialog.askdirectory(title="Choose a folder to organise")
+        if selected:
+            try:
+                self.root_dir = validate_root(Path(selected))
+                self.path_label.config(text=str(self.root_dir))
+                self.plan = []; self.table.delete(*self.table.get_children())
+            except Exception as exc: messagebox.showerror("Folder not allowed", str(exc))
+
+    def do_scan(self):
+        if not self.root_dir:
+            messagebox.showinfo("Choose folder", "Select a folder first."); return
+        try:
+            self.configure(cursor="watch"); self.update_idletasks()
+            self.plan, totals, size = scan(self.root_dir)
+            self.table.delete(*self.table.get_children())
+            for i, c in enumerate(self.plan):
+                status = "Duplicate — review" if c.duplicate else "Ready for approval"
+                self.table.insert("", "end", iid=str(i), values=(str(c.source), str(c.destination), f"{c.size:,} B", status))
+            self.stats_label.config(text=f"{sum(totals.values()):,} files • {size / (1024**3):.2f} GB • {len(self.plan)} proposed moves • {sum(c.duplicate for c in self.plan)} duplicate candidates")
+        except Exception as exc: messagebox.showerror("Scan failed", str(exc))
+        finally: self.configure(cursor="")
+
+    def _apply(self, items):
+        if not items: messagebox.showinfo("Nothing to do", "No eligible moves selected."); return
+        if not messagebox.askyesno("Confirm file movements", f"Move {len(items)} files into category folders? No files will be deleted."):
+            return
+        moved, errors = execute(items, self.root_dir, self.journal)
+        self.do_scan()
+        message = f"Moved {moved} files."
+        if errors: message += "\n\nNot moved:\n" + "\n".join(errors[:12])
+        messagebox.showinfo("Organisation complete", message)
+
+    def approve_selected(self):
+        indices = [int(x) for x in self.table.selection()]
+        self._apply([self.plan[i] for i in indices if i < len(self.plan)])
+
+    def approve_all(self):
+        self._apply([c for c in self.plan if not c.duplicate])
+
+    def undo(self):
+        if not self.root_dir:
+            messagebox.showinfo("Choose folder", "Select the folder containing the previous batch."); return
+        if not messagebox.askyesno("Undo last batch", "Restore the most recent moved batch? Existing files will never be overwritten."):
+            return
+        count, errors = undo_last(self.journal, self.root_dir)
+        self.do_scan()
+        msg = f"Restored {count} files."
+        if errors: msg += "\n\nNot restored:\n" + "\n".join(errors[:12])
+        messagebox.showinfo("Recovery", msg)
+
+    def on_close(self):
+        self.journal.close(); self.destroy()
+
+if __name__ == "__main__":
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    App().mainloop()
