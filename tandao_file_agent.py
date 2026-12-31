@@ -134,7 +134,10 @@ def classify_with_local_ollama(path: Path, model: str, timeout: float = 8.0):
         return None
 
 
-def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None = None) -> tuple[list[Candidate], dict[str, int], int]:
+class ScanCancelled(Exception):
+    pass
+
+def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None = None, progress=None, cancel_event=None) -> tuple[list[Candidate], dict[str, int], int]:
     """Build a preview, reusing SHA-256 metadata for unchanged files when indexed.
 
     The index stores metadata and digests only, never file contents. Cached
@@ -149,6 +152,7 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
     totals: dict[str, int] = {}
     bytes_total = 0
     ai_classified_count = 0
+    scanned_count = 0
     index = None
     if index_path is not None:
         index_path.parent.mkdir(parents=True, exist_ok=True)
@@ -165,6 +169,11 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
             base = Path(current)
             dirs[:] = [d for d in dirs if not (base / d).is_symlink() and d.lower() not in PROTECTED_NAMES]
             for name in files:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise ScanCancelled()
+                scanned_count += 1
+                if progress is not None and (scanned_count == 1 or scanned_count % 20 == 0):
+                    progress(scanned_count, str(base / name))
                 src = base / name
                 try:
                     if src.is_symlink() or not src.is_file():
