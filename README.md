@@ -86,3 +86,4 @@ File contents are not uploaded or transmitted. The app does not make network req
 ## Project status
 
 This is an initial implementation intended for review and testing. Run the test suite and validate on representative copies of your own folders before organising important data. Keep an independent backup.
+\n### Scan responsiveness\n\nDirectory scans run in a background worker, report live file-count progress, and support cancellation. A cancelled scan discards its partial results; it cannot be approved or applied.\n
