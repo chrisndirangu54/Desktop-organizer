@@ -9,7 +9,7 @@ A local-first Windows desktop organiser that scans a folder, proposes category-b
 - Deterministic file classification by extension.
 - SHA-256 exact-duplicate detection (advisory only).
 - Preview list before any file operation.
-- Explicit approval for selected or all non-duplicate moves.
+- One **Organize** button that moves selected files, one category, or every non-duplicate file after confirmation.
 - Background file-move and undo workers with per-file progress.
 - Background metadata indexing and filename/path search with extension and inclusive minimum/maximum size filters (MiB).
 - Inspectable relationship groups with member-file metadata and evidence explanations.
@@ -33,11 +33,11 @@ py -3 -m venv .venv
 py tandao_file_agent.py
 ```
 
-Choose a subfolder to organise. The scanner only creates a proposed plan. Review it and select **Approve selected** or **Approve all safe moves** to execute. Duplicate candidates are excluded from bulk approval. **Undo last batch** restores the most recent recorded batch if the original paths are available.
+Select **Choose folder** and pick a subfolder. The app scans it straight away and shows where each file would go; scanning never moves anything. Select **Organize** to move every listed file, click a category folder to organize only that category, or select individual rows first. The button always states how many files it will move, and asks for confirmation. Duplicates never move. **Undo last organize** restores the most recent recorded batch if the original paths are available.
 
 ## Optional local semantic classification
 
-The **Use optional local AI** control is off by default. To enable it:
+The **Sort text files by content with local AI** control, under **Options**, is off by default. To enable it:
 
 1. Install [Ollama](https://ollama.com/) on the same Windows computer.
 2. In a terminal, download a local model, for example: `ollama pull qwen2.5:3b`.
@@ -89,11 +89,11 @@ The application bundle is written to `dist/TandaoFileIntelligence/`. Unsigned th
 - Moves require same-volume hard-link support. A successful operation is recorded in a local SQLite journal; journal failures trigger a best-effort rollback.
 - Undo refuses to overwrite an occupied original path.
 - Move and undo batches run in background workers with per-file progress. Cancellation is observed between files; move-time hashing also checks cancellation between chunks. The current atomic move or restore is allowed to finish before cancellation takes effect. The interface blocks conflicting scans and operations while a batch is running, and refreshes the preview afterward.
-- Exact duplicate candidates are flagged and never included in bulk approval.
+- Exact duplicate candidates are flagged and never moved.
 - Unknown extensions are left untouched.
 - Hashing is currently limited to files no larger than 128 MiB to bound scan cost. SHA-256 is computed in 1 MiB chunks, with cancellation checks between chunks.
 - Recursive scanning runs on a background worker, reports live file-count progress, and supports cooperative cancellation between files and between SHA-256 chunks. A cancelled scan discards its partial results. An in-flight local Ollama request remains bounded by its 8-second timeout and is not forcibly interrupted; cancellation is observed when that request returns.
-- Classification defaults to deterministic extension-based rules, with optional confidence-gated semantic classification through local Ollama for eligible text files. The metadata-intelligence module powers the **File intelligence** workspace. Build or refresh an index for the selected root, search filenames and paths with an optional extension filter, inspect shared-name and near-time relationship hints, and review folder suggestions. Indexing reads filesystem metadata only and never opens file contents. Results are held in memory for the current app session; no content index is created. Relationship and folder suggestions are advisory and never trigger file operations. The UI caps rendered search results at 500 rows while retaining the full match count. System-tray operation, background watching, and administrator policy management are not yet included.
+- Classification defaults to deterministic extension-based rules, with optional confidence-gated semantic classification through local Ollama for eligible text files. The metadata-intelligence module powers the **Find files** tab. Build or refresh an index for the selected root, search filenames and paths with an optional extension filter, inspect shared-name and near-time relationship hints, and review folder suggestions. Indexing reads filesystem metadata only and never opens file contents. Results are held in memory for the current app session; no content index is created. Relationship and folder suggestions are advisory and never trigger file operations. The UI caps rendered search results at 500 rows while retaining the full match count. System-tray operation, background watching, and administrator policy management are not yet included.
 
 ## Local data
 
@@ -123,4 +123,4 @@ The `metadata_intelligence.py` module provides privacy-preserving building block
 - Recommends category grouping only when a folder contains at least three files in a supported category.
 - Skips symlinks and protected directories, and supports cooperative cancellation.
 
-The **File intelligence** tab exposes these capabilities after you choose a working folder. Select **Build / refresh metadata index**, then search by filename or path; results filter as you type or change the extension and optional minimum/maximum size bounds in MiB, with work kept off the UI thread. The **Relationships** tab distinguishes shared-name hints from low-confidence time clusters. Select a relationship and choose **Inspect relationship** (or double-click the row) to review its member files, indexed sizes, timestamps, and containing folders. Time-cluster explanations describe adjacent modification gaps rather than implying that the entire sequence fits inside one window. **Folder suggestions** explains the evidence behind each grouping recommendation. Select a result and use **Open containing folder** (or double-click a row) to open the folder in Windows Explorer; the application does not execute the selected file. Indexing and search run in background workers. Metadata is retained in memory for the current session only. Changing the selected root or completing any move/undo attempt invalidates the previous index, which must be rebuilt before searching again. No recommendation changes the filesystem.
+The **Find files** tab exposes these capabilities after you choose a working folder. Select **Build index**, then search by filename or path; results filter as you type or change the extension and optional minimum/maximum size bounds in MiB, with work kept off the UI thread. The **Related files** tab distinguishes shared-name hints from low-confidence time clusters. Select a relationship and choose **Show related files** (or double-click the row) to review its member files, indexed sizes, timestamps, and containing folders. Time-cluster explanations describe adjacent modification gaps rather than implying that the entire sequence fits inside one window. **Folder suggestions** explains the evidence behind each grouping recommendation. Select a result and use **Open containing folder** (or double-click a row) to open the folder in Windows Explorer; the application does not execute the selected file. Indexing and search run in background workers. Metadata is retained in memory for the current session only. Changing the selected root or completing any move/undo attempt invalidates the previous index, which must be rebuilt before searching again. No recommendation changes the filesystem.

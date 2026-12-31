@@ -1,0 +1,86 @@
+import tempfile
+import time
+import tkinter as tk
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import tandao_file_agent as agent
+
+
+class OrganizeUiTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "workspace"
+        (self.root / "nested").mkdir(parents=True)
+        for name, content in [
+            ("a.pdf", "a"), ("b.pdf", "b"), ("nested/c.png", "c"),
+            ("copy1.txt", "same"), ("copy2.txt", "same"),
+        ]:
+            (self.root / name).write_text(content, encoding="utf-8")
+        db = patch.object(agent, "DB_PATH", Path(self.tmp.name) / "history.sqlite3")
+        db.start()
+        self.addCleanup(db.stop)
+        try:
+            self.app = agent.App()
+        except tk.TclError as exc:
+            self.skipTest(f"No display: {exc}")
+        self.addCleanup(self.app.on_close)
+
+    def settle(self):
+        deadline = time.monotonic() + 15
+        while True:
+            self.app.update()
+            if not self.app._is_busy():
+                return
+            self.assertLess(time.monotonic(), deadline, "Timed out waiting for background work")
+            time.sleep(0.01)
+
+    def test_organize_button_is_fully_visible_at_minimum_size(self):
+        self.app.geometry("{}x{}".format(*self.app.minsize()))
+        self.app.update()
+        self.app.update()
+        button = self.app.organize_button
+        self.assertGreaterEqual(button.winfo_height(), button.winfo_reqheight())
+        bottom = button.winfo_rooty() + button.winfo_height()
+        self.assertLessEqual(bottom, self.app.winfo_rooty() + self.app.winfo_height())
+
+    def test_scope_follows_selection_then_folder_and_excludes_duplicates(self):
+        self.app.open_folder(self.root)
+        self.settle()
+        label = lambda: self.app.organize_button.cget("text")
+        self.assertEqual(label(), "Organize 3 files")
+        self.app.rail._toggle(self.app.rail.categories.index("Images"))
+        self.assertEqual(label(), "Organize 1 file into Images")
+        self.app.rail._toggle(self.app.rail.categories.index("Images"))
+        rows = {self.app.table.item(i, "text"): i for i in self.app.table.get_children()}
+        self.app.table.selection_set((rows["a.pdf"], rows["copy1.txt"]))
+        self.app.update()
+        self.assertEqual(label(), "Organize 1 selected file")
+        self.app.table.selection_set((rows["copy1.txt"],))
+        self.app.update()
+        self.assertEqual(str(self.app.organize_button.cget("state")), "disabled")
+
+    def test_organize_then_undo(self):
+        self.app.open_folder(self.root)
+        self.settle()
+        self.assertFalse(self.app.undo_available)
+        with patch.object(agent.messagebox, "askyesno", return_value=False):
+            self.app.organize_button.invoke()
+        self.assertTrue((self.root / "a.pdf").exists())
+        with patch.object(agent.messagebox, "askyesno", return_value=True):
+            self.app.organize_button.invoke()
+            self.settle()
+            self.assertTrue((self.root / "Documents" / "a.pdf").exists())
+            self.assertTrue((self.root / "Images" / "c.png").exists())
+            self.assertTrue((self.root / "copy1.txt").exists())
+            self.assertIn("Organized 3 files.", self.app.stats_label.cget("text"))
+            self.app.undo_button.invoke()
+            self.settle()
+        self.assertTrue((self.root / "a.pdf").exists())
+        self.assertTrue((self.root / "nested" / "c.png").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

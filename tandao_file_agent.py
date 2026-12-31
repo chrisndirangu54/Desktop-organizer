@@ -17,6 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from filesystem_safety import PROTECTED_NAMES, ScanCancelled, validate_root
 from metadata_intelligence import collect_metadata, detect_relationships, recommend_folders, search_metadata, parse_size_mib
+from ui_theme import AMBER, SURFACE, FolderRail, apply_theme, category_icons, enable_high_dpi
 
 APP_NAME = "Tandao File Intelligence"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TandaoFileIntelligence"
@@ -394,13 +395,16 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP_NAME)
-        self.geometry("1050x700")
-        self.minsize(820, 560)
+        self.ui_scale = max(1.0, self.winfo_fpixels("1i") / 96)
+        width = min(self._px(1080), self.winfo_screenwidth() - self._px(40))
+        height = min(self._px(720), self.winfo_screenheight() - self._px(100))
+        self.geometry(f"{width}x{height}")
+        self.minsize(min(self._px(820), width), min(self._px(540), height))
         self.root_dir: Path | None = None
         self.plan: list[Candidate] = []
         # The main-thread connection is kept separate from short-lived
         # worker-owned Journal connections; sqlite connections never cross threads.
-        self.journal = Journal()
+        self.journal = Journal(DB_PATH)
         self.scan_results = queue.Queue()
         self.operation_results = queue.Queue()
         self.metadata_results = queue.Queue()
@@ -416,6 +420,10 @@ class App(tk.Tk):
         self.operation_cancel_event = threading.Event()
         self.metadata_cancel_event = threading.Event()
         self.operation_progress = tk.DoubleVar(value=0)
+        self.operation_items: list[Candidate] = []
+        self.has_scanned = False
+        self.undo_available = False
+        self.last_result = ""
         self.local_ai_enabled = tk.BooleanVar(value=False)
         self.local_model = tk.StringVar(value="qwen2.5:3b")
         self.metadata_query = tk.StringVar(value="")
@@ -430,263 +438,347 @@ class App(tk.Tk):
         self.after(150, self._poll_operation)
         self.after(150, self._poll_metadata)
 
-    def _build(self):
-        style = ttk.Style(self)
-        try:
-            style.theme_use("vista")
-        except tk.TclError:
-            pass
-        top = ttk.Frame(self, padding=16)
-        top.pack(fill="x")
-        ttk.Label(top, text=APP_NAME, font=("Segoe UI", 20, "bold")).pack(anchor="w")
-        ttk.Label(top, text="Local-first file organisation • Preview before every change").pack(anchor="w", pady=(2, 12))
-        bar = ttk.Frame(top)
-        bar.pack(fill="x")
-        self.path_label = ttk.Label(bar, text="No folder selected")
-        self.path_label.pack(side="left", fill="x", expand=True)
-        self.choose_button = ttk.Button(bar, text="Choose folder", command=self.choose)
-        self.choose_button.pack(side="right", padx=4)
-        self.scan_button = ttk.Button(bar, text="Scan & preview", command=self.do_scan)
-        self.scan_button.pack(side="right", padx=4)
-        self.cancel_button = ttk.Button(bar, text="Cancel scan", command=self.cancel_scan, state="disabled")
-        self.cancel_button.pack(side="right", padx=4)
+    def _px(self, value):
+        """Convert 96-DPI design pixels to device pixels."""
+        return round(value * self.ui_scale)
 
-        ai_bar = ttk.Frame(top)
-        ai_bar.pack(fill="x", pady=(8, 0))
+    def _build(self):
+        px = self._px
+        apply_theme(self, px)
+        self.icons = category_icons(self, px)
+
+        header = ttk.Frame(self, padding=(px(20), px(16), px(20), px(10)))
+        header.pack(fill="x")
+        self.choose_button = ttk.Button(header, text="Choose folder", command=self.choose)
+        self.choose_button.pack(side="right")
+        self.scan_button = ttk.Button(header, text="Scan again", command=self.do_scan)
+        self.scan_button.pack(side="right", padx=px(8))
+        self.options_button = ttk.Button(header, text="Options", command=self._toggle_options)
+        self.options_button.pack(side="right")
+        self.folder_label = ttk.Label(header, text="No folder chosen", style="Title.TLabel")
+        self.folder_label.pack(anchor="w", fill="x")
+        self.path_label = ttk.Label(
+            header, text="Files are sorted into folders by type.", style="Muted.TLabel",
+        )
+        self.path_label.pack(anchor="w", fill="x")
+
+        self.options_bar = ttk.Frame(self, padding=(px(20), 0, px(20), px(10)))
         self.ai_checkbox = ttk.Checkbutton(
-            ai_bar, text="Use optional local AI (Ollama on this PC only)",
+            self.options_bar, text="Sort text files by content with local AI",
             variable=self.local_ai_enabled,
         )
         self.ai_checkbox.pack(side="left")
-        ttk.Label(ai_bar, text="Model").pack(side="left", padx=(12, 4))
-        self.ai_model_entry = ttk.Entry(ai_bar, textvariable=self.local_model, width=22)
+        ttk.Label(self.options_bar, text="Ollama model").pack(side="left", padx=(px(16), px(6)))
+        self.ai_model_entry = ttk.Entry(self.options_bar, textvariable=self.local_model, width=18)
         self.ai_model_entry.pack(side="left")
         ttk.Label(
-            ai_bar, text="Reads eligible text files; content stays on localhost.",
-            foreground="#666666",
-        ).pack(side="left", padx=8)
+            self.options_bar, text="Runs on this PC only. Applies to the next scan.",
+            style="Muted.TLabel",
+        ).pack(side="left", padx=px(12))
 
-        stats = ttk.Frame(self, padding=(16, 0, 16, 10))
-        stats.pack(fill="x")
-        self.stats_label = ttk.Label(stats, text="Select a folder to begin.", font=("Segoe UI", 10))
-        self.stats_label.pack(anchor="w")
-        self.progress_bar = ttk.Progressbar(
-            stats, maximum=100, variable=self.operation_progress, mode="determinate",
-        )
-        self.progress_bar.pack(fill="x", pady=(6, 0))
-
-        self.main_tabs = ttk.Notebook(self, padding=(16, 0, 16, 10))
-        self.main_tabs.pack(fill="both", expand=True)
-
-        preview_page = ttk.Frame(self.main_tabs)
-        self.main_tabs.add(preview_page, text="Move preview")
-        pane = ttk.Frame(preview_page)
-        pane.pack(fill="both", expand=True)
-        cols = ("source", "destination", "size", "status")
-        self.table = ttk.Treeview(pane, columns=cols, show="headings", selectmode="extended")
-        for col, title, width in [
-            ("source", "Current location", 330),
-            ("destination", "Proposed location", 330),
-            ("size", "Size", 90),
-            ("status", "Review", 150),
-        ]:
-            self.table.heading(col, text=title)
-            self.table.column(col, width=width, anchor="w")
-        scroll = ttk.Scrollbar(pane, orient="vertical", command=self.table.yview)
-        self.table.configure(yscrollcommand=scroll.set)
-        self.table.pack(side="left", fill="both", expand=True)
-        scroll.pack(side="right", fill="y")
-
-        intelligence_page = ttk.Frame(self.main_tabs)
-        self.main_tabs.add(intelligence_page, text="File intelligence")
+        self.main_tabs = ttk.Notebook(self)
+        self.main_tabs.pack(fill="both", expand=True, padx=px(20), pady=(0, px(14)))
+        organize_page = ttk.Frame(self.main_tabs, padding=px(12))
+        self.main_tabs.add(organize_page, text="Organize")
+        self._build_organize_panel(organize_page)
+        intelligence_page = ttk.Frame(self.main_tabs, padding=px(12))
+        self.main_tabs.add(intelligence_page, text="Find files")
         self._build_intelligence_panel(intelligence_page)
-
-        actions = ttk.Frame(self, padding=16)
-        actions.pack(fill="x")
-        self.approve_selected_button = ttk.Button(
-            actions, text="Approve selected", command=self.approve_selected,
-        )
-        self.approve_selected_button.pack(side="left")
-        self.approve_all_button = ttk.Button(
-            actions, text="Approve all safe moves", command=self.approve_all,
-        )
-        self.approve_all_button.pack(side="left", padx=8)
-        self.undo_button = ttk.Button(actions, text="Undo last batch", command=self.undo)
-        self.undo_button.pack(side="left")
-        self.cancel_operation_button = ttk.Button(
-            actions, text="Cancel operation", command=self.cancel_operation, state="disabled",
-        )
-        self.cancel_operation_button.pack(side="left", padx=8)
-        ttk.Label(
-            actions, text="Duplicates are flagged and excluded from bulk moves.",
-            foreground="#9a5b00",
-        ).pack(side="right")
+        self._show_plan()
         self._refresh_controls()
 
+    def _build_organize_panel(self, parent):
+        px = self._px
+        # Pack the action bar before the list: Tk shrinks the last-packed widget
+        # first, so the Organize button stays visible at every window size.
+        footer = ttk.Frame(parent)
+        footer.pack(side="bottom", fill="x")
+        self.progress_bar = ttk.Progressbar(
+            footer, maximum=100, variable=self.operation_progress, mode="determinate",
+        )
+        self.progress_bar.pack(fill="x", pady=(px(10), px(10)))
+        self.organize_button = ttk.Button(
+            footer, text="Organize files", style="Primary.TButton", command=self.organize,
+        )
+        self.organize_button.pack(side="right")
+        self.cancel_button = ttk.Button(footer, text="Cancel", command=self.cancel_active)
+        self.undo_button = ttk.Button(footer, text="Undo last organize", command=self.undo)
+        self.undo_button.pack(side="right", padx=px(10))
+        self.stats_label = ttk.Label(footer, text="", style="Status.TLabel")
+        self.stats_label.pack(side="left", fill="x", expand=True)
+        self.stats_label.bind(
+            "<Configure>", lambda event: self.stats_label.config(wraplength=max(event.width - 4, 80)),
+        )
+
+        self.rail = FolderRail(parent, CATEGORIES, px, self._filter_changed)
+        self.rail.pack(fill="x", pady=(0, px(6)))
+
+        pane = ttk.Frame(parent)
+        pane.pack(fill="both", expand=True)
+        self.table = ttk.Treeview(
+            pane, columns=("source", "destination", "size", "status"),
+            show="tree headings", selectmode="extended", height=4,
+        )
+        for col, title, width, anchor in [
+            ("#0", "File", 270, "w"), ("source", "Now in", 250, "w"),
+            ("destination", "Moves to", 130, "w"), ("size", "Size", 90, "e"),
+            ("status", "Note", 190, "w"),
+        ]:
+            self.table.heading(col, text=title, anchor=anchor)
+            self.table.column(
+                col, width=px(width), minwidth=px(60), anchor=anchor,
+                stretch=col in ("#0", "source"),
+            )
+        self.table.tag_configure("duplicate", foreground=AMBER)
+        scroll = ttk.Scrollbar(pane, orient="vertical", command=self.table.yview)
+        self.table.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.table.pack(side="left", fill="both", expand=True)
+        self.table.bind("<<TreeviewSelect>>", lambda _event: self._refresh_organize_button())
+        self.table.bind("<Escape>", lambda _event: self.table.selection_set(()))
+        self.table.bind("<Control-a>", lambda _event: self.table.selection_set(self.table.get_children()))
+
+        self.empty_state = ttk.Frame(pane, style="Sheet.TFrame")
+        self.empty_title = ttk.Label(self.empty_state, style="Empty.TLabel")
+        self.empty_title.pack()
+        self.empty_hint = ttk.Label(
+            self.empty_state, style="EmptyHint.TLabel", justify="center", wraplength=px(460),
+        )
+        self.empty_hint.pack(pady=(px(6), px(14)))
+        self.empty_button = ttk.Button(
+            self.empty_state, text="Choose folder", style="Primary.TButton", command=self.choose,
+        )
+
+    def _toggle_options(self):
+        if self.options_bar.winfo_manager():
+            self.options_bar.pack_forget()
+        else:
+            self.options_bar.pack(fill="x", before=self.main_tabs)
+
+    def _filter_changed(self, _category):
+        self._fill_table()
+        self._refresh_organize_button()
+
+    def _set_empty(self, title, hint, offer_choose=False):
+        self.empty_title.config(text=title)
+        self.empty_hint.config(text=hint)
+        if offer_choose:
+            self.empty_button.pack()
+        else:
+            self.empty_button.pack_forget()
+        self.empty_state.place(relx=0.5, rely=0.52, anchor="center")
+
+    def _display_folder(self, folder):
+        if folder == self.root_dir:
+            return "Top level"
+        try:
+            return str(folder.relative_to(self.root_dir))
+        except ValueError:
+            return str(folder)
+
+    def _fill_table(self):
+        self.table.delete(*self.table.get_children())
+        for index, item in enumerate(self.plan):
+            category = item.destination.parent.name
+            if self.rail.selected and category != self.rail.selected:
+                continue
+            if item.duplicate:
+                note = "Duplicate"
+            elif item.classification_source == "local AI":
+                note = f"Sorted by local AI ({item.confidence:.0%} sure)"
+            else:
+                note = ""
+            self.table.insert(
+                "", "end", iid=str(index), text=item.source.name, image=self.icons[category],
+                values=(self._display_folder(item.source.parent),
+                        "Doesn't move" if item.duplicate else category,
+                        self._format_metadata_size(item.size), note),
+                tags=("duplicate",) if item.duplicate else (),
+            )
+
+    def _show_plan(self):
+        """Render the current plan, or the empty state that explains its absence."""
+        counts = {}
+        for item in self.plan:
+            category = item.destination.parent.name
+            counts[category] = counts.get(category, 0) + (not item.duplicate)
+        self.rail.set_plan(counts if self.has_scanned else None, counts)
+        self._fill_table()
+        if self.plan:
+            self.empty_state.place_forget()
+        elif self.has_scanned:
+            self._set_empty(
+                "Nothing to organize",
+                "Every recognised file is already in its folder. Unrecognised file types are left alone.",
+            )
+        elif self.root_dir:
+            self._set_empty("No preview yet", "Scan again to see where each file would go.")
+        else:
+            self._set_empty(
+                "Choose a folder to organize",
+                "You'll see where each file goes before anything moves. Nothing is ever deleted.",
+                offer_choose=True,
+            )
+
+    def _organize_targets(self):
+        """Selected rows win, then the chosen folder, then everything. Never duplicates."""
+        selected = self.table.selection()
+        if selected:
+            items = [self.plan[int(iid)] for iid in selected]
+        elif self.rail.selected:
+            items = [c for c in self.plan if c.destination.parent.name == self.rail.selected]
+        else:
+            items = self.plan
+        return [c for c in items if not c.duplicate]
+
+    def _is_busy(self):
+        return self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress
+
+    def _refresh_organize_button(self):
+        count = len(self._organize_targets())
+        noun = "file" if count == 1 else "files"
+        if self.operation_in_progress:
+            text = "Working…"
+        elif not count:
+            text = "Organize files"
+        elif self.table.selection():
+            text = f"Organize {count:,} selected {noun}"
+        elif self.rail.selected:
+            text = f"Organize {count:,} {noun} into {self.rail.selected}"
+        else:
+            text = f"Organize {count:,} {noun}"
+        self.organize_button.config(
+            text=text, state="normal" if count and not self._is_busy() else "disabled",
+        )
+
     def _build_intelligence_panel(self, parent):
-        toolbar = ttk.Frame(parent, padding=(10, 10, 10, 4))
-        toolbar.pack(fill="x")
-        self.metadata_index_button = ttk.Button(
-            toolbar, text="Build / refresh metadata index", command=self._start_metadata_index,
-        )
-        self.metadata_index_button.pack(side="left")
-        self.metadata_cancel_button = ttk.Button(
-            toolbar, text="Cancel indexing", command=self.cancel_metadata_index, state="disabled",
-        )
-        self.metadata_cancel_button.pack(side="left", padx=(8, 0))
-        self.metadata_status_label = ttk.Label(
-            toolbar, text="Build a metadata index to search filenames and view advisory insights.",
-        )
-        self.metadata_status_label.pack(side="left", padx=12, fill="x", expand=True)
-
-        search_bar = ttk.Frame(parent, padding=(10, 4, 10, 8))
-        search_bar.pack(fill="x")
-        ttk.Label(search_bar, text="Filename / path").pack(side="left")
-        self.metadata_query_entry = ttk.Entry(
-            search_bar, textvariable=self.metadata_query, width=30, state="disabled",
-        )
-        self.metadata_query_entry.pack(side="left", padx=(6, 12))
-        self.metadata_query.trace_add("write", self._schedule_metadata_search)
-        self.metadata_min_size_mib.trace_add("write", self._schedule_metadata_search)
-        self.metadata_max_size_mib.trace_add("write", self._schedule_metadata_search)
-        self.metadata_query_entry.bind("<Return>", lambda _event: self._start_metadata_search())
-        ttk.Label(search_bar, text="Extension").pack(side="left")
-        self.metadata_suffix_combo = ttk.Combobox(
-            search_bar, textvariable=self.metadata_suffix, values=("All",),
-            state="disabled", width=12,
-        )
-        self.metadata_suffix_combo.pack(side="left", padx=6)
-        self.metadata_suffix_combo.bind("<<ComboboxSelected>>", self._schedule_metadata_search)
-        self.metadata_search_button = ttk.Button(
-            search_bar, text="Search", command=self._start_metadata_search, state="disabled",
-        )
-        self.metadata_search_button.pack(side="left", padx=(4, 8))
+        px = self._px
+        footer = ttk.Frame(parent)
+        footer.pack(side="bottom", fill="x", pady=(px(10), 0))
         self.metadata_open_button = ttk.Button(
-            search_bar, text="Open containing folder", command=self._open_selected_metadata_folder,
-            state="disabled",
+            footer, text="Open containing folder", command=self._open_selected_metadata_folder,
         )
-        self.metadata_open_button.pack(side="left")
+        self.metadata_open_button.pack(side="right")
         self.inspect_relationship_button = ttk.Button(
-            search_bar, text="Inspect relationship", command=self._show_selected_relationship,
-            state="disabled",
+            footer, text="Show related files", command=self._show_selected_relationship,
         )
-        self.inspect_relationship_button.pack(side="left", padx=(8, 0))
+        self.inspect_relationship_button.pack(side="right", padx=px(8))
+        self.metadata_cancel_button = ttk.Button(
+            footer, text="Cancel", command=self.cancel_metadata_index,
+        )
+        self.metadata_status_label = ttk.Label(footer, text="Build an index to search this folder.")
+        self.metadata_status_label.pack(side="left", fill="x", expand=True)
+        self.metadata_status_label.bind(
+            "<Configure>",
+            lambda event: self.metadata_status_label.config(wraplength=max(event.width - 4, 80)),
+        )
 
-        size_bar = ttk.Frame(parent, padding=(10, 0, 10, 8))
-        size_bar.pack(fill="x")
-        ttk.Label(size_bar, text="Size range (MiB)").pack(side="left")
-        ttk.Label(size_bar, text="Minimum").pack(side="left", padx=(12, 4))
-        self.metadata_min_size_entry = ttk.Entry(
-            size_bar, textvariable=self.metadata_min_size_mib, width=9, state="disabled",
+        search_bar = ttk.Frame(parent)
+        search_bar.pack(fill="x", pady=(0, px(12)))
+        self.metadata_index_button = ttk.Button(
+            search_bar, text="Build index", command=self._start_metadata_index,
         )
-        self.metadata_min_size_entry.pack(side="left")
-        ttk.Label(size_bar, text="Maximum").pack(side="left", padx=(12, 4))
+        self.metadata_index_button.pack(side="right", padx=(px(16), 0))
         self.metadata_max_size_entry = ttk.Entry(
-            size_bar, textvariable=self.metadata_max_size_mib, width=9, state="disabled",
+            search_bar, textvariable=self.metadata_max_size_mib, width=6,
         )
-        self.metadata_max_size_entry.pack(side="left")
-        ttk.Label(size_bar, text="Leave blank for no limit.").pack(side="left", padx=8)
+        self.metadata_max_size_entry.pack(side="right")
+        ttk.Label(search_bar, text="to").pack(side="right", padx=px(6))
+        self.metadata_min_size_entry = ttk.Entry(
+            search_bar, textvariable=self.metadata_min_size_mib, width=6,
+        )
+        self.metadata_min_size_entry.pack(side="right")
+        ttk.Label(search_bar, text="Size in MiB").pack(side="right", padx=(px(16), px(6)))
+        self.metadata_suffix_combo = ttk.Combobox(
+            search_bar, textvariable=self.metadata_suffix, values=("All",), width=8,
+        )
+        self.metadata_suffix_combo.pack(side="right")
+        self.metadata_suffix_combo.bind("<<ComboboxSelected>>", self._schedule_metadata_search)
+        ttk.Label(search_bar, text="Type").pack(side="right", padx=(px(16), px(6)))
+        ttk.Label(search_bar, text="Name or path").pack(side="left", padx=(0, px(6)))
+        self.metadata_query_entry = ttk.Entry(search_bar, textvariable=self.metadata_query, width=12)
+        self.metadata_query_entry.pack(side="left", fill="x", expand=True)
+        self.metadata_query_entry.bind("<Return>", lambda _event: self._start_metadata_search())
+        for variable in (self.metadata_query, self.metadata_min_size_mib, self.metadata_max_size_mib):
+            variable.trace_add("write", self._schedule_metadata_search)
 
         self.intelligence_tabs = ttk.Notebook(parent)
-        self.intelligence_tabs.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        self.intelligence_tabs.pack(fill="both", expand=True)
         self.intelligence_tabs.bind("<<NotebookTabChanged>>", lambda _event: self._refresh_controls())
-        search_page = ttk.Frame(self.intelligence_tabs)
-        self.search_tab_id = str(search_page)
-        self.intelligence_tabs.add(search_page, text="Search results")
-        self.metadata_search_summary = ttk.Label(search_page, text="No metadata index loaded.")
-        self.metadata_search_summary.pack(anchor="w", padx=8, pady=(8, 4))
-        search_columns = ("name", "extension", "folder", "size", "modified")
-        self.metadata_search_tree = ttk.Treeview(
-            search_page, columns=search_columns, show="headings", selectmode="browse",
+
+        self.search_tab_id, self.metadata_search_summary, self.metadata_search_tree = self._add_insight_page(
+            "Search results", "No index yet.",
+            [("name", "File", 230), ("extension", "Type", 80), ("folder", "Folder", 380),
+             ("size", "Size", 90), ("modified", "Modified", 140)],
         )
-        for col, title, width in [
-            ("name", "File name", 210), ("extension", "Type", 85),
-            ("folder", "Containing folder", 370), ("size", "Size", 90),
-            ("modified", "Modified", 135),
-        ]:
-            self.metadata_search_tree.heading(col, text=title)
-            self.metadata_search_tree.column(col, width=width, anchor="w")
-        search_scroll = ttk.Scrollbar(search_page, orient="vertical", command=self.metadata_search_tree.yview)
-        self.metadata_search_tree.configure(yscrollcommand=search_scroll.set)
-        self.metadata_search_tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=(0, 8))
-        search_scroll.pack(side="right", fill="y", padx=(0, 8), pady=(0, 8))
+        self.relationship_tab_id, _, self.metadata_relationship_tree = self._add_insight_page(
+            "Related files",
+            "Matching names are a strong hint. Files saved around the same time are only a weak one.",
+            [("kind", "Why they may be related", 190), ("confidence", "Signal", 70),
+             ("files", "Files", 60), ("evidence", "Explanation", 580)],
+        )
+        self.recommendation_tab_id, _, self.metadata_recommendation_tree = self._add_insight_page(
+            "Folder suggestions", "Ideas only. Nothing here moves or changes your files.",
+            [("folder", "Folder", 340), ("category", "Suggested group", 130),
+             ("files", "Files", 60), ("reason", "Why", 380)],
+        )
         self.metadata_search_tree.bind("<Double-1>", lambda _event: self._open_selected_metadata_folder())
-
-        relationship_page = ttk.Frame(self.intelligence_tabs)
-        self.relationship_tab_id = str(relationship_page)
-        self.intelligence_tabs.add(relationship_page, text="Relationships")
-        ttk.Label(
-            relationship_page,
-            text="Filename-stem matches are stronger hints; time clusters are weak evidence, not proof of a shared project.",
-        ).pack(anchor="w", padx=8, pady=(8, 4))
-        relation_columns = ("kind", "confidence", "files", "evidence")
-        self.metadata_relationship_tree = ttk.Treeview(
-            relationship_page, columns=relation_columns, show="headings", selectmode="browse",
-        )
-        for col, title, width in [
-            ("kind", "Relationship", 170), ("confidence", "Signal", 80),
-            ("files", "Files", 70), ("evidence", "Explanation", 560),
-        ]:
-            self.metadata_relationship_tree.heading(col, text=title)
-            self.metadata_relationship_tree.column(col, width=width, anchor="w")
-        relation_scroll = ttk.Scrollbar(relationship_page, orient="vertical", command=self.metadata_relationship_tree.yview)
-        self.metadata_relationship_tree.configure(yscrollcommand=relation_scroll.set)
-        self.metadata_relationship_tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=(0, 8))
-        relation_scroll.pack(side="right", fill="y", padx=(0, 8), pady=(0, 8))
         self.metadata_relationship_tree.bind("<Double-1>", lambda _event: self._show_selected_relationship())
-        self.metadata_relationship_tree.bind("<<TreeviewSelect>>", lambda _event: self._refresh_controls())
-
-        recommendation_page = ttk.Frame(self.intelligence_tabs)
-        self.recommendation_tab_id = str(recommendation_page)
-        self.intelligence_tabs.add(recommendation_page, text="Folder suggestions")
-        ttk.Label(
-            recommendation_page,
-            text="Suggestions are based on file metadata only. Nothing is created, moved, renamed, or deleted.",
-        ).pack(anchor="w", padx=8, pady=(8, 4))
-        recommendation_columns = ("folder", "category", "files", "reason")
-        self.metadata_recommendation_tree = ttk.Treeview(
-            recommendation_page, columns=recommendation_columns, show="headings", selectmode="browse",
-        )
-        for col, title, width in [
-            ("folder", "Current folder", 380), ("category", "Suggested group", 130),
-            ("files", "Files", 70), ("reason", "Why it was suggested", 300),
-        ]:
-            self.metadata_recommendation_tree.heading(col, text=title)
-            self.metadata_recommendation_tree.column(col, width=width, anchor="w")
-        recommendation_scroll = ttk.Scrollbar(
-            recommendation_page, orient="vertical", command=self.metadata_recommendation_tree.yview,
-        )
-        self.metadata_recommendation_tree.configure(yscrollcommand=recommendation_scroll.set)
-        self.metadata_recommendation_tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=(0, 8))
-        recommendation_scroll.pack(side="right", fill="y", padx=(0, 8), pady=(0, 8))
         self.metadata_recommendation_tree.bind("<Double-1>", lambda _event: self._open_selected_metadata_folder())
+        for tree in (self.metadata_search_tree, self.metadata_relationship_tree, self.metadata_recommendation_tree):
+            tree.bind("<<TreeviewSelect>>", lambda _event: self._refresh_controls())
+
+    def _add_insight_page(self, title, note, columns):
+        px = self._px
+        page = ttk.Frame(self.intelligence_tabs, padding=(px(8), 0, px(8), px(8)))
+        self.intelligence_tabs.add(page, text=title)
+        label = ttk.Label(page, text=note, style="Muted.TLabel")
+        label.pack(anchor="w", pady=px(8))
+        tree = ttk.Treeview(
+            page, columns=[col for col, _, _ in columns], show="headings", selectmode="browse", height=4,
+        )
+        for col, heading, width in columns:
+            tree.heading(col, text=heading, anchor="w")
+            tree.column(col, width=px(width), minwidth=px(50), anchor="w", stretch=width > 150)
+        scroll = ttk.Scrollbar(page, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        tree.pack(side="left", fill="both", expand=True)
+        return str(page), label, tree
 
     def _refresh_controls(self):
-        busy = self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress
+        busy = self._is_busy()
         normal = "disabled" if busy else "normal"
         self.choose_button.config(state=normal)
-        self.scan_button.config(state=normal if not busy and self.root_dir else "disabled")
-        self.cancel_button.config(state="normal" if self.scan_in_progress else "disabled")
+        self.empty_button.config(state=normal)
+        self.scan_button.config(state=normal if self.root_dir else "disabled")
         self.ai_checkbox.config(state=normal)
         self.ai_model_entry.config(state=normal)
-        self.approve_selected_button.config(
-            state="normal" if not busy and self.plan else "disabled",
-        )
-        self.approve_all_button.config(
-            state="normal" if not busy and any(not c.duplicate for c in self.plan) else "disabled",
-        )
-        self.undo_button.config(
-            state="normal" if not busy and self.root_dir else "disabled",
-        )
-        self.cancel_operation_button.config(
-            state="normal" if self.operation_in_progress else "disabled",
-        )
+        self.undo_button.config(state=normal if self.undo_available else "disabled")
+        self.rail.set_enabled(not busy)
+        self._refresh_organize_button()
+        # One Cancel button, present only while there is something to cancel.
+        if self.scan_in_progress or self.operation_in_progress:
+            event = self.cancel_event if self.scan_in_progress else self.operation_cancel_event
+            self.cancel_button.config(state="disabled" if event.is_set() else "normal")
+            self.undo_button.pack_forget()
+            self.cancel_button.pack(side="right", padx=self._px(10), after=self.organize_button)
+        else:
+            self.cancel_button.pack_forget()
+            self.undo_button.pack(side="right", padx=self._px(10), after=self.organize_button)
         self.metadata_index_button.config(
             state="normal" if not busy and self.root_dir else "disabled",
         )
-        self.metadata_cancel_button.config(
-            state="normal" if self.metadata_in_progress and self.metadata_action == "index" else "disabled",
+        self.metadata_index_button.config(
+            text="Build index" if self.metadata_records is None else "Refresh index",
         )
+        if self.metadata_in_progress and self.metadata_action == "index":
+            self.metadata_cancel_button.config(
+                state="disabled" if self.metadata_cancel_event.is_set() else "normal",
+            )
+            self.metadata_cancel_button.pack(side="right", before=self.metadata_status_label)
+        else:
+            self.metadata_cancel_button.pack_forget()
         has_metadata = self.metadata_records is not None
         search_can_edit = has_metadata and (
             not busy or (self.metadata_in_progress and self.metadata_action == "search")
@@ -695,8 +787,14 @@ class App(tk.Tk):
         self.metadata_suffix_combo.config(state="readonly" if search_can_edit else "disabled")
         self.metadata_min_size_entry.config(state="normal" if search_can_edit else "disabled")
         self.metadata_max_size_entry.config(state="normal" if search_can_edit else "disabled")
-        self.metadata_search_button.config(state="normal" if search_can_edit else "disabled")
-        self.metadata_open_button.config(state="normal" if not busy and has_metadata else "disabled")
+        active_tree = {
+            self.search_tab_id: self.metadata_search_tree,
+            self.relationship_tab_id: self.metadata_relationship_tree,
+            self.recommendation_tab_id: self.metadata_recommendation_tree,
+        }[str(self.intelligence_tabs.select())]
+        self.metadata_open_button.config(
+            state="normal" if not busy and has_metadata and active_tree.selection() else "disabled",
+        )
         relationship_selected = (
             has_metadata
             and str(self.intelligence_tabs.select()) == self.relationship_tab_id
@@ -724,27 +822,37 @@ class App(tk.Tk):
         self.metadata_max_size_mib.set("")
         self.metadata_suffix_combo["values"] = ("All",)
         self.metadata_status_label.config(text=status_text)
-        self.metadata_search_summary.config(text="No metadata index loaded.")
-        self.intelligence_tabs.tab(self.relationship_tab_id, text="Relationships")
+        self.metadata_search_summary.config(text="No index yet.")
+        self.intelligence_tabs.tab(self.relationship_tab_id, text="Related files")
         self.intelligence_tabs.tab(self.recommendation_tab_id, text="Folder suggestions")
         for tree in (self.metadata_search_tree, self.metadata_relationship_tree, self.metadata_recommendation_tree):
             tree.delete(*tree.get_children())
 
+    def _update_undo_available(self):
+        """Offer undo only when the latest batch belongs to the chosen folder."""
+        rows = self.journal.last_batch() if self.root_dir else []
+        self.undo_available = bool(rows) and _is_within(Path(rows[0][1]), self.root_dir)
+
     def choose(self):
-        if self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress:
+        if self._is_busy():
             return
-        selected = filedialog.askdirectory(title="Choose a folder to organise")
+        selected = filedialog.askdirectory(title="Choose a folder to organize")
         if selected:
-            try:
-                self.root_dir = validate_root(Path(selected))
-                self.path_label.config(text=str(self.root_dir))
-                self.plan = []
-                self.table.delete(*self.table.get_children())
-                self._clear_metadata_index("Build a metadata index to search filenames and view advisory insights.")
-                self.stats_label.config(text="Folder selected. Scan to build a preview.")
-                self._refresh_controls()
-            except Exception as exc:
-                messagebox.showerror("Folder not allowed", str(exc))
+            self.open_folder(Path(selected))
+
+    def open_folder(self, folder):
+        try:
+            self.root_dir = validate_root(folder)
+        except Exception as exc:
+            messagebox.showerror("Folder not allowed", str(exc))
+            return
+        self.folder_label.config(text=self.root_dir.name)
+        self.path_label.config(text=str(self.root_dir))
+        self.last_result = ""
+        self._clear_metadata_index("Build an index to search this folder.")
+        self._update_undo_available()
+        # Scanning only builds a preview, so go straight to it.
+        self.do_scan()
 
     def do_scan(self):
         if not self.root_dir:
@@ -755,9 +863,13 @@ class App(tk.Tk):
         self.scan_in_progress = True
         self.cancel_event = threading.Event()
         self.plan = []
-        self.table.delete(*self.table.get_children())
-        self.operation_progress.set(0)
-        self.stats_label.config(text="Scanning folder in background…")
+        self.has_scanned = False
+        self.rail.selected = None
+        self._show_plan()
+        self._set_empty("Scanning…", "Reading file names and checking for duplicates. Nothing is being moved.")
+        self.stats_label.config(text="Scanning…")
+        self.progress_bar.config(mode="indeterminate")
+        self.progress_bar.start(12)
         self.configure(cursor="watch")
         self._refresh_controls()
         model = self.local_model.get().strip() if self.local_ai_enabled.get() else None
@@ -768,11 +880,14 @@ class App(tk.Tk):
             name="TandaoScan",
         ).start()
 
-    def cancel_scan(self):
+    def cancel_active(self):
         if self.scan_in_progress:
             self.cancel_event.set()
-            self.stats_label.config(text="Cancellation requested; safely stopping scan…")
-            self.cancel_button.config(state="disabled")
+            self.stats_label.config(text="Stopping the scan…")
+        elif self.operation_in_progress:
+            self.operation_cancel_event.set()
+            self.stats_label.config(text="Stopping after the current file…")
+        self._refresh_controls()
 
     def _scan_worker(self, root, local_ai_model=None, cancel_event=None):
         try:
@@ -797,43 +912,33 @@ class App(tk.Tk):
                 break
             if kind == "progress":
                 count, path = payload
-                self.stats_label.config(text=f"Scanning… {count:,} files checked • {Path(path).name}")
+                if not self.cancel_event.is_set():
+                    self.stats_label.config(text=f"Scanning… {count:,} files checked")
                 continue
             self.scan_in_progress = False
             self.configure(cursor="")
+            self.progress_bar.stop()
+            self.progress_bar.config(mode="determinate")
+            self.operation_progress.set(0)
             if kind == "cancelled":
-                self.plan = []
-                self.table.delete(*self.table.get_children())
-                self.stats_label.config(
-                    text="Scan cancelled. No partial preview is available; scan again to build a complete preview.",
-                )
+                self._show_plan()
+                self.stats_label.config(text="Scan cancelled. Nothing was moved.")
             elif kind == "error":
-                self.stats_label.config(text="Scan failed.")
+                self._show_plan()
+                self.stats_label.config(text="The scan failed. Nothing was moved.")
                 messagebox.showerror("Scan failed", payload)
             else:
                 self.plan, totals, size = payload
-                for i, candidate in enumerate(self.plan):
-                    status = (
-                        "Duplicate — review" if candidate.duplicate
-                        else (f"Local AI {candidate.confidence:.0%}"
-                              if candidate.classification_source == "local AI"
-                              else "Ready for approval")
-                    )
-                    self.table.insert(
-                        "", "end", iid=str(i),
-                        values=(
-                            str(candidate.source), str(candidate.destination),
-                            f"{candidate.size:,} B", status,
-                        ),
-                    )
-                self.stats_label.config(
-                    text=(
-                        f"{sum(totals.values()):,} files • {size / (1024**3):.2f} GB • "
-                        f"{len(self.plan)} proposed moves • "
-                        f"{sum(item.duplicate for item in self.plan)} duplicate candidates • "
-                        f"{sum(item.classification_source == 'local AI' for item in self.plan)} local-AI classifications"
-                    ),
-                )
+                self.has_scanned = True
+                self._show_plan()
+                duplicates = sum(item.duplicate for item in self.plan)
+                summary = f"{sum(totals.values()):,} files scanned, {self._format_metadata_size(size)}."
+                if duplicates:
+                    summary += f" {duplicates:,} duplicates stay where they are."
+                if self.last_result:
+                    summary = f"{self.last_result} {summary}"
+                    self.last_result = ""
+                self.stats_label.config(text=summary)
             self._refresh_controls()
         self.after(150, self._poll_scan)
 
@@ -939,7 +1044,7 @@ class App(tk.Tk):
             )
         self.intelligence_tabs.tab(
             self.relationship_tab_id,
-            text=f"Relationships ({len(self.metadata_relationships):,})",
+            text=f"Related files ({len(self.metadata_relationships):,})",
         )
         self.metadata_recommendation_tree.delete(*self.metadata_recommendation_tree.get_children())
         for index, recommendation in enumerate(self.metadata_recommendations[:500]):
@@ -975,8 +1080,8 @@ class App(tk.Tk):
             )
         total = len(self.metadata_search_results)
         self.metadata_search_summary.config(
-            text=f"{total:,} matches • displaying {len(visible):,}" +
-                 (" (first 500; refine the search to narrow results)." if total > 500 else ""),
+            text=f"{total:,} {'match' if total == 1 else 'matches'}" +
+                 (". Showing the first 500; narrow the search to see the rest." if total > 500 else ""),
         )
 
     def _poll_metadata(self):
@@ -1007,7 +1112,7 @@ class App(tk.Tk):
                 self._populate_metadata_insights()
                 self.metadata_search_tree.delete(*self.metadata_search_tree.get_children())
                 self.metadata_search_results = []
-                self.metadata_search_summary.config(text="Enter a filename or path, or search all indexed metadata.")
+                self.after_idle(self._start_metadata_search)
                 self.metadata_status_label.config(
                     text=(f"Index ready: {len(records):,} files • "
                           f"{len(relationships):,} relationship hints • "
@@ -1052,7 +1157,7 @@ class App(tk.Tk):
 
     def _show_selected_relationship(self, _event=None):
         if str(self.intelligence_tabs.select()) != self.relationship_tab_id:
-            messagebox.showinfo("Select a relationship", "Choose the Relationships tab and select a relationship first.")
+            messagebox.showinfo("Select a relationship", "Open the Related files tab and select a row first.")
             return
         selected = self.metadata_relationship_tree.selection()
         if not selected:
@@ -1067,25 +1172,27 @@ class App(tk.Tk):
         kind = "Shared filename stem" if relationship.kind == "shared-name" else "Near-time modification cluster"
         detail = tk.Toplevel(self)
         detail.title(f"Relationship details — {kind}")
-        detail.geometry("980x540")
-        detail.minsize(700, 360)
+        px = self._px
+        detail.configure(bg=SURFACE)
+        detail.geometry(f"{px(940)}x{px(500)}")
+        detail.minsize(px(700), px(360))
         detail.transient(self)
 
-        heading = ttk.Frame(detail, padding=(12, 12, 12, 6))
+        heading = ttk.Frame(detail, padding=(px(20), px(16), px(20), px(6)))
         heading.pack(fill="x")
-        ttk.Label(heading, text=kind, font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Label(heading, text=kind, style="Title.TLabel").pack(anchor="w")
         ttk.Label(
             heading,
             text=f"Signal: {relationship.confidence:.0%} • {len(relationship.paths):,} member files",
         ).pack(anchor="w", pady=(3, 2))
-        ttk.Label(heading, text=relationship.explanation, wraplength=920).pack(anchor="w", pady=(2, 4))
+        ttk.Label(heading, text=relationship.explanation, wraplength=px(880)).pack(anchor="w", pady=(2, 4))
         ttk.Label(
             heading,
             text="Metadata reflects the time the index was built. Rebuild the index to refresh it; opening a folder rechecks the current path.",
-            foreground="#666666",
+            style="Muted.TLabel",
         ).pack(anchor="w", pady=(2, 0))
 
-        body = ttk.Frame(detail, padding=(12, 4, 12, 8))
+        body = ttk.Frame(detail, padding=(px(20), px(4), px(20), px(8)))
         body.pack(fill="both", expand=True)
         columns = ("name", "folder", "size", "modified")
         members = ttk.Treeview(body, columns=columns, show="headings", selectmode="browse")
@@ -1093,8 +1200,8 @@ class App(tk.Tk):
             ("name", "Member file", 230), ("folder", "Containing folder", 480),
             ("size", "Indexed size", 105), ("modified", "Indexed modified", 135),
         ]:
-            members.heading(col, text=title)
-            members.column(col, width=width, anchor="w")
+            members.heading(col, text=title, anchor="w")
+            members.column(col, width=px(width), anchor="w")
         scrollbar = ttk.Scrollbar(body, orient="vertical", command=members.yview)
         members.configure(yscrollcommand=scrollbar.set)
         members.pack(side="left", fill="both", expand=True)
@@ -1120,10 +1227,10 @@ class App(tk.Tk):
         if len(relationship.paths) > 500:
             ttk.Label(
                 detail, text=f"Showing the first 500 of {len(relationship.paths):,} members.",
-                foreground="#666666",
+                style="Muted.TLabel",
             ).pack(anchor="w", padx=14)
 
-        footer = ttk.Frame(detail, padding=(12, 6, 12, 12))
+        footer = ttk.Frame(detail, padding=(px(20), px(6), px(20), px(16)))
         footer.pack(fill="x")
 
         def open_member_folder():
@@ -1196,21 +1303,23 @@ class App(tk.Tk):
         except Exception as exc:
             messagebox.showerror("Cannot open folder", str(exc))
 
-    def _apply(self, items):
-        if self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress:
+    def organize(self):
+        if self._is_busy() or not self.root_dir:
             return
+        items = self._organize_targets()
         if not items:
-            messagebox.showinfo("Nothing to do", "No eligible moves selected.")
             return
-        if not self.root_dir:
-            messagebox.showinfo("Choose folder", "Select a folder first.")
-            return
-        if not messagebox.askyesno(
-            "Confirm file movements",
-            f"Move {len(items)} files into category folders? No files will be deleted.",
-        ):
-            return
-        self._start_operation("move", list(items))
+        count = len(items)
+        nested = sum(item.source.parent != self.root_dir for item in items)
+        message = f"Move {count:,} {'file' if count == 1 else 'files'} into category folders inside {self.root_dir.name}?"
+        if nested:
+            message += (
+                f"\n\n{nested:,} of them will be pulled out of subfolders. If those belong to a "
+                "project that relies on its folder layout, cancel and select files individually."
+            )
+        message += "\n\nNothing is deleted, and you can undo this afterwards."
+        if messagebox.askyesno("Organize files", message):
+            self._start_operation("move", items)
 
     def _start_operation(self, action, items=None):
         if self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress or not self.root_dir:
@@ -1218,7 +1327,8 @@ class App(tk.Tk):
         self.operation_in_progress = True
         self.operation_cancel_event = threading.Event()
         self.operation_progress.set(0)
-        label = "Moving approved files…" if action == "move" else "Restoring the last batch…"
+        self.operation_items = list(items or [])
+        label = "Organizing…" if action == "move" else "Putting files back…"
         self.stats_label.config(text=label)
         self.configure(cursor="watch")
         self._refresh_controls()
@@ -1255,85 +1365,77 @@ class App(tk.Tk):
         except Exception as exc:
             self.operation_results.put(("error", (action, str(exc))))
 
-    def cancel_operation(self):
-        if self.operation_in_progress:
-            self.operation_cancel_event.set()
-            self.cancel_operation_button.config(state="disabled")
-            self.stats_label.config(
-                text="Cancellation requested; finishing the current atomic file operation…",
-            )
+    def _show_rail_progress(self, completed):
+        totals, done = {}, {}
+        for index, item in enumerate(self.operation_items):
+            category = item.destination.parent.name
+            totals[category] = totals.get(category, 0) + 1
+            done[category] = done.get(category, 0) + (index < completed)
+        self.rail.set_fill({name: done[name] / total for name, total in totals.items()})
 
     def _poll_operation(self):
+        progress = None
         while True:
             try:
                 kind, payload = self.operation_results.get_nowait()
             except queue.Empty:
                 break
             if kind == "progress":
-                action, completed, total, name = payload
-                percent = (100.0 * completed / total) if total else 100.0
-                self.operation_progress.set(percent)
-                verb = "Moving" if action == "move" else "Restoring"
-                self.stats_label.config(
-                    text=f"{verb} files… {completed:,}/{total:,} processed • {name}",
-                )
+                progress = payload
                 continue
 
+            progress = None
             self.operation_in_progress = False
             self.configure(cursor="")
-            if kind == "ok":
-                action, count, errors = payload
-                verb = "Moved" if action == "move" else "Restored"
-                message = f"{verb} {count} files."
-                if errors:
-                    message += "\n\nNot completed:\n" + "\n".join(errors[:12])
-                self.stats_label.config(text=message.splitlines()[0])
-                self._refresh_controls()
-                messagebox.showinfo("File operation complete", message)
-            elif kind == "cancelled":
-                action, count, errors, processed = payload
-                verb = "Moved" if action == "move" else "Restored"
-                message = (
-                    f"Operation cancelled safely after processing {processed} of the requested files. "
-                    f"{verb} {count} files. Remaining files were not attempted."
-                )
-                if errors:
-                    message += "\n\nNot completed:\n" + "\n".join(errors[:12])
-                self.stats_label.config(text=f"Cancelled. {verb} {count} files; {processed} processed.")
-                self._refresh_controls()
-                messagebox.showinfo("Operation cancelled", message)
-            else:
+            self.operation_progress.set(0)
+            if kind == "error":
                 action, detail = payload
-                self.stats_label.config(text="File operation stopped unexpectedly; rescan before continuing.")
-                self._refresh_controls()
-                messagebox.showerror("File operation failed", detail)
+                self.last_result = "The last action stopped unexpectedly."
+                messagebox.showerror("Could not finish", detail)
+            else:
+                action, count, errors = payload[:3]
+                verb = "Organized" if action == "move" else "Put back"
+                self.last_result = f"{verb} {count:,} {'file' if count == 1 else 'files'}."
+                if kind == "cancelled":
+                    self.last_result = f"Cancelled. {self.last_result}"
+                # Success shows in the status line; only problems interrupt.
+                if errors:
+                    detail = "\n".join(errors[:12])
+                    if len(errors) > 12:
+                        detail += f"\n…and {len(errors) - 12:,} more."
+                    messagebox.showwarning(
+                        "Some files were not moved",
+                        f"{self.last_result}\n\nLeft where they were:\n{detail}",
+                    )
+            self._update_undo_available()
 
             # File operations may change paths; discard the metadata snapshot
             # rather than exposing stale search or relationship results.
-            self._clear_metadata_index("Folder changed or operation attempted. Rebuild the metadata index.")
+            self._clear_metadata_index("The folder changed. Build the index again to search it.")
             self._refresh_controls()
 
             # Refresh the move preview from disk after any attempted operation.
             if self.root_dir:
-                self.after(150, self.do_scan)
+                self.do_scan()
+        if progress is not None:
+            action, completed, total, name = progress
+            self.operation_progress.set(100.0 * completed / total if total else 100.0)
+            if action == "move":
+                self._show_rail_progress(completed)
+            if not self.operation_cancel_event.is_set():
+                verb = "Organizing" if action == "move" else "Putting back"
+                self.stats_label.config(text=f"{verb} {completed:,} of {total:,}: {name}")
         self.after(150, self._poll_operation)
-
-    def approve_selected(self):
-        indices = [int(x) for x in self.table.selection()]
-        self._apply([self.plan[i] for i in indices if 0 <= i < len(self.plan)])
-
-    def approve_all(self):
-        self._apply([c for c in self.plan if not c.duplicate])
 
     def undo(self):
         if self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress:
             return
         if not self.root_dir:
-            messagebox.showinfo("Choose folder", "Select the folder containing the previous batch.")
+            messagebox.showinfo("Choose folder", "Choose the folder you organized last.")
             return
         if not messagebox.askyesno(
-            "Undo last batch",
-            "Restore the most recent moved batch? Existing files will never be overwritten.",
+            "Undo last organize",
+            "Put the files from the last organize back where they were? Existing files are never overwritten.",
         ):
             return
         self._start_operation("undo")
@@ -1346,10 +1448,13 @@ class App(tk.Tk):
             )
             return
         self.journal.close()
+        for after_id in self.tk.splitlist(self.tk.call("after", "info")):
+            self.after_cancel(after_id)
         self.destroy()
 
 if __name__ == "__main__":
     APP_DIR.mkdir(parents=True, exist_ok=True)
+    enable_high_dpi()
     if "--smoke-test" in sys.argv[1:]:
         smoke_app = App()
         try:
