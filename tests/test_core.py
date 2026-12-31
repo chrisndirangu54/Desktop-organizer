@@ -285,6 +285,26 @@ class FileAgentTests(unittest.TestCase):
             scan(self.root, progress=report, cancel_event=cancel)
         self.assertEqual(progress[0][0], 1)
         self.assertTrue(progress[0][1].endswith("one.txt") or progress[0][1].endswith("two.txt"))
+
+    def test_name_conflicts_are_flagged_in_preview(self):
+        for name, content in [("Documents/a.txt", "kept"), ("a.txt", "new"),
+                              ("x/b.txt", "one"), ("y/B.txt", "two")]:
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        plan, _, _ = scan(self.root)
+        self.assertTrue(next(c for c in plan if c.source.name == "a.txt").conflict)
+        self.assertEqual(sum(c.conflict for c in plan if c.source.name.lower() == "b.txt"), 1)
+        moved, errors = execute([c for c in plan if c.movable], self.root, self.journal)
+        self.assertEqual((moved, errors), (1, []))
+
+    def test_non_recursive_scan_ignores_subfolders(self):
+        (self.root / "project").mkdir()
+        (self.root / "project" / "main.py").write_text("x", encoding="utf-8")
+        (self.root / "loose.py").write_text("y", encoding="utf-8")
+        plan, _, _ = scan(self.root, recursive=False)
+        self.assertEqual([c.source.name for c in plan], ["loose.py"])
+
     def test_unknown_files_are_not_moved(self):
         source = self.root / "opaque.bin"
         source.write_bytes(b"data")

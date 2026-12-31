@@ -11,7 +11,7 @@ import time
 import json
 import urllib.request
 import tkinter as tk
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -44,6 +44,11 @@ class Candidate:
     fingerprint: str | None = None
     classification_source: str = "extension"
     confidence: float = 1.0
+    conflict: bool = False
+
+    @property
+    def movable(self) -> bool:
+        return not self.duplicate and not self.conflict
 
 def _is_within(path: Path, root: Path) -> bool:
     try:
@@ -135,12 +140,15 @@ def classify_with_local_ollama(path: Path, model: str, timeout: float = 8.0):
         return None
 
 
-def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None = None, progress=None, cancel_event=None) -> tuple[list[Candidate], dict[str, int], int]:
+def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None = None, progress=None, cancel_event=None, recursive: bool = True) -> tuple[list[Candidate], dict[str, int], int]:
     """Build a preview, reusing SHA-256 metadata for unchanged files when indexed.
 
     The index stores metadata and digests only, never file contents. Cached
     digests remain advisory: execute() recomputes the fingerprint immediately
     before a move, so a stale or manipulated cache cannot authorize a move.
+
+    With ``recursive=False`` only files directly inside ``root`` are considered,
+    which leaves projects and other existing subfolders intact.
     """
     root = validate_root(root)
     candidates: list[Candidate] = []
@@ -166,6 +174,8 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
         for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
             base = Path(current)
             dirs[:] = [d for d in dirs if not (base / d).is_symlink() and d.lower() not in PROTECTED_NAMES]
+            if not recursive:
+                dirs[:] = []
             for name in files:
                 if cancel_event is not None and cancel_event.is_set():
                     raise ScanCancelled()
@@ -232,9 +242,19 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
     finally:
         if index is not None:
             index.close()
-    result = [Candidate(c.source, c.destination, c.size, c.mtime_ns, c.inode,
-                        str(c.source) in duplicate_paths, fingerprints.get(str(c.source)),
-                        c.classification_source, c.confidence) for c in candidates]
+    result = []
+    claimed: set[str] = set()
+    for c in candidates:
+        duplicate = str(c.source) in duplicate_paths
+        # Moves never overwrite, so flag taken names in the preview instead of
+        # letting them fail one by one. Windows names are case-insensitive.
+        key = str(c.destination).lower()
+        conflict = not duplicate and (key in claimed or os.path.lexists(c.destination))
+        if not duplicate and not conflict:
+            claimed.add(key)
+        result.append(replace(
+            c, duplicate=duplicate, fingerprint=fingerprints.get(str(c.source)), conflict=conflict,
+        ))
     return result, totals, bytes_total
 
 class Journal:
@@ -350,6 +370,11 @@ def execute(candidates: list[Candidate], root: Path, journal: Journal,
             moved += 1
         except ScanCancelled:
             raise OperationCancelled(moved, errors, processed)
+        except PermissionError as exc:
+            in_use = getattr(exc, "winerror", None) in (32, 33)
+            errors.append(
+                f"{src.name}: " + ("Open in another program. Close it and try again." if in_use else str(exc))
+            )
         except Exception as exc:
             errors.append(f"{src.name}: {exc}")
         processed += 1
@@ -425,6 +450,7 @@ class App(tk.Tk):
         self.undo_available = False
         self.last_result = ""
         self.local_ai_enabled = tk.BooleanVar(value=False)
+        self.include_subfolders = tk.BooleanVar(value=False)
         self.local_model = tk.StringVar(value="qwen2.5:3b")
         self.metadata_query = tk.StringVar(value="")
         self.metadata_suffix = tk.StringVar(value="All")
@@ -463,6 +489,11 @@ class App(tk.Tk):
         self.path_label.pack(anchor="w", fill="x")
 
         self.options_bar = ttk.Frame(self, padding=(px(20), 0, px(20), px(10)))
+        self.subfolders_checkbox = ttk.Checkbutton(
+            self.options_bar, text="Also move files out of subfolders (can break projects and apps)",
+            variable=self.include_subfolders, command=self._subfolders_changed,
+        )
+        self.subfolders_checkbox.pack(side="top", anchor="w", pady=(0, px(8)))
         self.ai_checkbox = ttk.Checkbutton(
             self.options_bar, text="Sort text files by content with local AI",
             variable=self.local_ai_enabled,
@@ -529,7 +560,7 @@ class App(tk.Tk):
                 col, width=px(width), minwidth=px(60), anchor=anchor,
                 stretch=col in ("#0", "source"),
             )
-        self.table.tag_configure("duplicate", foreground=AMBER)
+        self.table.tag_configure("stays", foreground=AMBER)
         scroll = ttk.Scrollbar(pane, orient="vertical", command=self.table.yview)
         self.table.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
@@ -554,6 +585,10 @@ class App(tk.Tk):
             self.options_bar.pack_forget()
         else:
             self.options_bar.pack(fill="x", before=self.main_tabs)
+
+    def _subfolders_changed(self):
+        if self.root_dir:
+            self.do_scan()
 
     def _filter_changed(self, _category):
         self._fill_table()
@@ -584,6 +619,8 @@ class App(tk.Tk):
                 continue
             if item.duplicate:
                 note = "Duplicate"
+            elif item.conflict:
+                note = "Name already used there"
             elif item.classification_source == "local AI":
                 note = f"Sorted by local AI ({item.confidence:.0%} sure)"
             else:
@@ -591,9 +628,9 @@ class App(tk.Tk):
             self.table.insert(
                 "", "end", iid=str(index), text=item.source.name, image=self.icons[category],
                 values=(self._display_folder(item.source.parent),
-                        "Doesn't move" if item.duplicate else category,
+                        category if item.movable else "Doesn't move",
                         self._format_metadata_size(item.size), note),
-                tags=("duplicate",) if item.duplicate else (),
+                tags=() if item.movable else ("stays",),
             )
 
     def _show_plan(self):
@@ -601,7 +638,7 @@ class App(tk.Tk):
         counts = {}
         for item in self.plan:
             category = item.destination.parent.name
-            counts[category] = counts.get(category, 0) + (not item.duplicate)
+            counts[category] = counts.get(category, 0) + item.movable
         self.rail.set_plan(counts if self.has_scanned else None, counts)
         self._fill_table()
         if self.plan:
@@ -609,7 +646,7 @@ class App(tk.Tk):
         elif self.has_scanned:
             self._set_empty(
                 "Nothing to organize",
-                "Every recognised file is already in its folder. Unrecognised file types are left alone.",
+                "No loose files of a recognised type were found. Files inside subfolders are left alone unless you change that in Options.",
             )
         elif self.root_dir:
             self._set_empty("No preview yet", "Scan again to see where each file would go.")
@@ -621,7 +658,7 @@ class App(tk.Tk):
             )
 
     def _organize_targets(self):
-        """Selected rows win, then the chosen folder, then everything. Never duplicates."""
+        """Selected rows win, then the chosen folder, then everything. Never files that must stay."""
         selected = self.table.selection()
         if selected:
             items = [self.plan[int(iid)] for iid in selected]
@@ -629,7 +666,7 @@ class App(tk.Tk):
             items = [c for c in self.plan if c.destination.parent.name == self.rail.selected]
         else:
             items = self.plan
-        return [c for c in items if not c.duplicate]
+        return [c for c in items if c.movable]
 
     def _is_busy(self):
         return self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress
@@ -753,6 +790,7 @@ class App(tk.Tk):
         self.empty_button.config(state=normal)
         self.scan_button.config(state=normal if self.root_dir else "disabled")
         self.ai_checkbox.config(state=normal)
+        self.subfolders_checkbox.config(state=normal)
         self.ai_model_entry.config(state=normal)
         self.undo_button.config(state=normal if self.undo_available else "disabled")
         self.rail.set_enabled(not busy)
@@ -875,7 +913,7 @@ class App(tk.Tk):
         model = self.local_model.get().strip() if self.local_ai_enabled.get() else None
         threading.Thread(
             target=self._scan_worker,
-            args=(self.root_dir, model, self.cancel_event),
+            args=(self.root_dir, model, self.cancel_event, self.include_subfolders.get()),
             daemon=True,
             name="TandaoScan",
         ).start()
@@ -889,7 +927,7 @@ class App(tk.Tk):
             self.stats_label.config(text="Stopping after the current file…")
         self._refresh_controls()
 
-    def _scan_worker(self, root, local_ai_model=None, cancel_event=None):
+    def _scan_worker(self, root, local_ai_model=None, cancel_event=None, recursive=False):
         try:
             result = scan(
                 root,
@@ -897,6 +935,7 @@ class App(tk.Tk):
                 index_path=DB_PATH,
                 progress=lambda count, path: self.scan_results.put(("progress", (count, path))),
                 cancel_event=cancel_event,
+                recursive=recursive,
             )
             self.scan_results.put(("ok", result))
         except ScanCancelled:
@@ -935,6 +974,9 @@ class App(tk.Tk):
                 summary = f"{sum(totals.values()):,} files scanned, {self._format_metadata_size(size)}."
                 if duplicates:
                     summary += f" {duplicates:,} duplicates stay where they are."
+                conflicts = sum(item.conflict for item in self.plan)
+                if conflicts:
+                    summary += f" {conflicts:,} stay because the name is already used."
                 if self.last_result:
                     summary = f"{self.last_result} {summary}"
                     self.last_result = ""
