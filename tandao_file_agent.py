@@ -663,6 +663,21 @@ class App(tk.Tk):
         self.metadata_search_button.config(state="normal" if not busy and has_metadata else "disabled")
         self.metadata_open_button.config(state="normal" if not busy and has_metadata else "disabled")
 
+    def _clear_metadata_index(self, status_text):
+        self.metadata_records = None
+        self.metadata_relationships = []
+        self.metadata_recommendations = []
+        self.metadata_search_results = []
+        self.metadata_query.set("")
+        self.metadata_suffix.set("All")
+        self.metadata_suffix_combo["values"] = ("All",)
+        self.metadata_status_label.config(text=status_text)
+        self.metadata_search_summary.config(text="No metadata index loaded.")
+        self.intelligence_tabs.tab(self.relationship_tab_id, text="Relationships")
+        self.intelligence_tabs.tab(self.recommendation_tab_id, text="Folder suggestions")
+        for tree in (self.metadata_search_tree, self.metadata_relationship_tree, self.metadata_recommendation_tree):
+            tree.delete(*tree.get_children())
+
     def choose(self):
         if self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress:
             return
@@ -673,17 +688,7 @@ class App(tk.Tk):
                 self.path_label.config(text=str(self.root_dir))
                 self.plan = []
                 self.table.delete(*self.table.get_children())
-                self.metadata_records = None
-                self.metadata_relationships = []
-                self.metadata_recommendations = []
-                self.metadata_search_results = []
-                self.metadata_query.set("")
-                self.metadata_suffix.set("All")
-                self.metadata_suffix_combo["values"] = ("All",)
-                self.metadata_status_label.config(text="Build a metadata index to search filenames and view advisory insights.")
-                self.metadata_search_summary.config(text="No metadata index loaded.")
-                for tree in (self.metadata_search_tree, self.metadata_relationship_tree, self.metadata_recommendation_tree):
-                    tree.delete(*tree.get_children())
+                self._clear_metadata_index("Build a metadata index to search filenames and view advisory insights.")
                 self.stats_label.config(text="Folder selected. Scan to build a preview.")
                 self._refresh_controls()
             except Exception as exc:
@@ -1094,8 +1099,12 @@ class App(tk.Tk):
                 self._refresh_controls()
                 messagebox.showerror("File operation failed", detail)
 
-            # Refresh the preview from disk after any attempted operation so
-            # it cannot retain stale candidates from before the file changes.
+            # File operations may change paths; discard the metadata snapshot
+            # rather than exposing stale search or relationship results.
+            self._clear_metadata_index("Folder changed or operation attempted. Rebuild the metadata index.")
+            self._refresh_controls()
+
+            # Refresh the move preview from disk after any attempted operation.
             if self.root_dir:
                 self.after(150, self.do_scan)
         self.after(150, self._poll_operation)
