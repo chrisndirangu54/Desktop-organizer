@@ -1050,6 +1050,100 @@ class App(tk.Tk):
             self._refresh_controls()
         self.after(150, self._poll_metadata)
 
+    def _show_selected_relationship(self, _event=None):
+        if str(self.intelligence_tabs.select()) != self.relationship_tab_id:
+            messagebox.showinfo("Select a relationship", "Choose the Relationships tab and select a relationship first.")
+            return
+        selected = self.metadata_relationship_tree.selection()
+        if not selected:
+            messagebox.showinfo("Select a relationship", "Select a relationship row to inspect its member files.")
+            return
+        try:
+            relationship = self.metadata_relationships[int(selected[0])]
+        except (IndexError, ValueError):
+            messagebox.showerror("Relationship unavailable", "The selected relationship is no longer available. Refresh the metadata index.")
+            return
+
+        kind = "Shared filename stem" if relationship.kind == "shared-name" else "Near-time modification cluster"
+        detail = tk.Toplevel(self)
+        detail.title(f"Relationship details — {kind}")
+        detail.geometry("980x540")
+        detail.minsize(700, 360)
+        detail.transient(self)
+
+        heading = ttk.Frame(detail, padding=(12, 12, 12, 6))
+        heading.pack(fill="x")
+        ttk.Label(heading, text=kind, font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Label(
+            heading,
+            text=f"Signal: {relationship.confidence:.0%} • {len(relationship.paths):,} member files",
+        ).pack(anchor="w", pady=(3, 2))
+        ttk.Label(heading, text=relationship.explanation, wraplength=920).pack(anchor="w", pady=(2, 4))
+        ttk.Label(
+            heading,
+            text="Metadata reflects the time the index was built. Rebuild the index to refresh it; opening a folder rechecks the current path.",
+            foreground="#666666",
+        ).pack(anchor="w", pady=(2, 0))
+
+        body = ttk.Frame(detail, padding=(12, 4, 12, 8))
+        body.pack(fill="both", expand=True)
+        columns = ("name", "folder", "size", "modified")
+        members = ttk.Treeview(body, columns=columns, show="headings", selectmode="browse")
+        for col, title, width in [
+            ("name", "Member file", 230), ("folder", "Containing folder", 480),
+            ("size", "Indexed size", 105), ("modified", "Indexed modified", 135),
+        ]:
+            members.heading(col, text=title)
+            members.column(col, width=width, anchor="w")
+        scrollbar = ttk.Scrollbar(body, orient="vertical", command=members.yview)
+        members.configure(yscrollcommand=scrollbar.set)
+        members.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        by_path = {item.path: item for item in (self.metadata_records or [])}
+        member_paths = {}
+        for index, path in enumerate(relationship.paths[:500]):
+            record = by_path.get(path)
+            if record is None:
+                size_text, modified_text = "Unavailable", "Unavailable"
+            else:
+                size_text = self._format_metadata_size(record.size)
+                modified_text = time.strftime(
+                    "%Y-%m-%d %H:%M", time.localtime(record.mtime_ns / 1_000_000_000),
+                )
+            iid = str(index)
+            member_paths[iid] = path
+            members.insert(
+                "", "end", iid=iid,
+                values=(path.name, str(path.parent), size_text, modified_text),
+            )
+        if len(relationship.paths) > 500:
+            ttk.Label(
+                detail, text=f"Showing the first 500 of {len(relationship.paths):,} members.",
+                foreground="#666666",
+            ).pack(anchor="w", padx=14)
+
+        footer = ttk.Frame(detail, padding=(12, 6, 12, 12))
+        footer.pack(fill="x")
+
+        def open_member_folder():
+            chosen = members.selection()
+            if not chosen:
+                messagebox.showinfo("Select a member", "Select a file before opening its containing folder.", parent=detail)
+                return
+            path = member_paths.get(chosen[0])
+            try:
+                self._open_path_folder(path, dialog_parent=detail)
+            except Exception as exc:
+                messagebox.showerror("Cannot open folder", str(exc), parent=detail)
+
+        ttk.Button(
+            footer, text="Open selected member's folder", command=open_member_folder,
+        ).pack(side="left")
+        ttk.Button(footer, text="Close", command=detail.destroy).pack(side="right")
+        members.bind("<Double-1>", lambda _event: open_member_folder())
+        detail.grab_set()
+
     def _selected_metadata_location(self):
         if not self.root_dir:
             raise ValueError("Choose a folder first.")
@@ -1080,13 +1174,25 @@ class App(tk.Tk):
             raise ValueError("The selected folder is no longer inside the indexed root.")
         return folder
 
+    def _open_path_folder(self, candidate: Path, dialog_parent=None):
+        if not self.root_dir:
+            raise ValueError("Choose a folder first.")
+        candidate = Path(candidate)
+        if candidate.is_symlink():
+            raise ValueError("The selected location is a symbolic link; refusing to open it.")
+        resolved = candidate.resolve(strict=True)
+        folder = resolved if resolved.is_dir() else resolved.parent
+        if not folder.is_dir() or not _is_within(folder, self.root_dir):
+            raise ValueError("The selected folder is no longer inside the indexed root.")
+        if os.name != "nt":
+            messagebox.showinfo("Windows Explorer", f"Open this folder on Windows:\n{folder}", parent=dialog_parent or self)
+            return
+        os.startfile(str(folder))
+
     def _open_selected_metadata_folder(self):
         try:
             folder = self._selected_metadata_location()
-            if os.name != "nt":
-                messagebox.showinfo("Windows Explorer", f"Open this folder on Windows:\n{folder}")
-                return
-            os.startfile(str(folder))
+            self._open_path_folder(folder)
         except Exception as exc:
             messagebox.showerror("Cannot open folder", str(exc))
 
