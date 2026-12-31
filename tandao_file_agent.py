@@ -413,81 +413,168 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(APP_NAME)
-        self.geometry("1050x680")
-        self.minsize(820, 540)
+        self.geometry("1050x700")
+        self.minsize(820, 560)
         self.root_dir: Path | None = None
         self.plan: list[Candidate] = []
+        # The main-thread connection is kept separate from short-lived
+        # worker-owned Journal connections; sqlite connections never cross threads.
         self.journal = Journal()
         self.scan_results = queue.Queue()
+        self.operation_results = queue.Queue()
         self.scan_in_progress = False
+        self.operation_in_progress = False
         self.cancel_event = threading.Event()
+        self.operation_cancel_event = threading.Event()
+        self.operation_progress = tk.DoubleVar(value=0)
         self.local_ai_enabled = tk.BooleanVar(value=False)
         self.local_model = tk.StringVar(value="qwen2.5:3b")
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self._build()
         self.after(150, self._poll_scan)
+        self.after(150, self._poll_operation)
 
     def _build(self):
         style = ttk.Style(self)
-        try: style.theme_use("vista")
-        except tk.TclError: pass
-        top = ttk.Frame(self, padding=16); top.pack(fill="x")
+        try:
+            style.theme_use("vista")
+        except tk.TclError:
+            pass
+        top = ttk.Frame(self, padding=16)
+        top.pack(fill="x")
         ttk.Label(top, text=APP_NAME, font=("Segoe UI", 20, "bold")).pack(anchor="w")
         ttk.Label(top, text="Local-first file organisation • Preview before every change").pack(anchor="w", pady=(2, 12))
-        bar = ttk.Frame(top); bar.pack(fill="x")
+        bar = ttk.Frame(top)
+        bar.pack(fill="x")
         self.path_label = ttk.Label(bar, text="No folder selected")
         self.path_label.pack(side="left", fill="x", expand=True)
-        ttk.Button(bar, text="Choose folder", command=self.choose).pack(side="right", padx=4)
+        self.choose_button = ttk.Button(bar, text="Choose folder", command=self.choose)
+        self.choose_button.pack(side="right", padx=4)
         self.scan_button = ttk.Button(bar, text="Scan & preview", command=self.do_scan)
         self.scan_button.pack(side="right", padx=4)
         self.cancel_button = ttk.Button(bar, text="Cancel scan", command=self.cancel_scan, state="disabled")
         self.cancel_button.pack(side="right", padx=4)
-        ai_bar = ttk.Frame(top); ai_bar.pack(fill="x", pady=(8, 0))
-        ttk.Checkbutton(ai_bar, text="Use optional local AI (Ollama on this PC only)", variable=self.local_ai_enabled).pack(side="left")
+
+        ai_bar = ttk.Frame(top)
+        ai_bar.pack(fill="x", pady=(8, 0))
+        self.ai_checkbox = ttk.Checkbutton(
+            ai_bar, text="Use optional local AI (Ollama on this PC only)",
+            variable=self.local_ai_enabled,
+        )
+        self.ai_checkbox.pack(side="left")
         ttk.Label(ai_bar, text="Model").pack(side="left", padx=(12, 4))
-        ttk.Entry(ai_bar, textvariable=self.local_model, width=22).pack(side="left")
-        ttk.Label(ai_bar, text="Reads eligible text files; content stays on localhost.", foreground="#666666").pack(side="left", padx=8)
-        stats = ttk.Frame(self, padding=(16, 0, 16, 10)); stats.pack(fill="x")
+        self.ai_model_entry = ttk.Entry(ai_bar, textvariable=self.local_model, width=22)
+        self.ai_model_entry.pack(side="left")
+        ttk.Label(
+            ai_bar, text="Reads eligible text files; content stays on localhost.",
+            foreground="#666666",
+        ).pack(side="left", padx=8)
+
+        stats = ttk.Frame(self, padding=(16, 0, 16, 10))
+        stats.pack(fill="x")
         self.stats_label = ttk.Label(stats, text="Select a folder to begin.", font=("Segoe UI", 10))
         self.stats_label.pack(anchor="w")
-        pane = ttk.Frame(self, padding=(16, 0, 16, 10)); pane.pack(fill="both", expand=True)
+        self.progress_bar = ttk.Progressbar(
+            stats, maximum=100, variable=self.operation_progress, mode="determinate",
+        )
+        self.progress_bar.pack(fill="x", pady=(6, 0))
+
+        pane = ttk.Frame(self, padding=(16, 0, 16, 10))
+        pane.pack(fill="both", expand=True)
         cols = ("source", "destination", "size", "status")
         self.table = ttk.Treeview(pane, columns=cols, show="headings", selectmode="extended")
-        for col, title, width in [("source","Current location",330),("destination","Proposed location",330),("size","Size",90),("status","Review",150)]:
-            self.table.heading(col, text=title); self.table.column(col, width=width, anchor="w")
+        for col, title, width in [
+            ("source", "Current location", 330),
+            ("destination", "Proposed location", 330),
+            ("size", "Size", 90),
+            ("status", "Review", 150),
+        ]:
+            self.table.heading(col, text=title)
+            self.table.column(col, width=width, anchor="w")
         scroll = ttk.Scrollbar(pane, orient="vertical", command=self.table.yview)
         self.table.configure(yscrollcommand=scroll.set)
-        self.table.pack(side="left", fill="both", expand=True); scroll.pack(side="right", fill="y")
-        actions = ttk.Frame(self, padding=16); actions.pack(fill="x")
-        ttk.Button(actions, text="Approve selected", command=self.approve_selected).pack(side="left")
-        ttk.Button(actions, text="Approve all safe moves", command=self.approve_all).pack(side="left", padx=8)
-        ttk.Button(actions, text="Undo last batch", command=self.undo).pack(side="left")
-        ttk.Label(actions, text="Duplicates are flagged and excluded from bulk moves.", foreground="#9a5b00").pack(side="right")
+        self.table.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+
+        actions = ttk.Frame(self, padding=16)
+        actions.pack(fill="x")
+        self.approve_selected_button = ttk.Button(
+            actions, text="Approve selected", command=self.approve_selected,
+        )
+        self.approve_selected_button.pack(side="left")
+        self.approve_all_button = ttk.Button(
+            actions, text="Approve all safe moves", command=self.approve_all,
+        )
+        self.approve_all_button.pack(side="left", padx=8)
+        self.undo_button = ttk.Button(actions, text="Undo last batch", command=self.undo)
+        self.undo_button.pack(side="left")
+        self.cancel_operation_button = ttk.Button(
+            actions, text="Cancel operation", command=self.cancel_operation, state="disabled",
+        )
+        self.cancel_operation_button.pack(side="left", padx=8)
+        ttk.Label(
+            actions, text="Duplicates are flagged and excluded from bulk moves.",
+            foreground="#9a5b00",
+        ).pack(side="right")
+        self._refresh_controls()
+
+    def _refresh_controls(self):
+        busy = self.scan_in_progress or self.operation_in_progress
+        normal = "disabled" if busy else "normal"
+        self.choose_button.config(state=normal)
+        self.scan_button.config(state=normal if self.root_dir else "disabled")
+        self.cancel_button.config(state="normal" if self.scan_in_progress else "disabled")
+        self.ai_checkbox.config(state=normal)
+        self.ai_model_entry.config(state=normal)
+        self.approve_selected_button.config(
+            state="normal" if not busy and self.plan else "disabled",
+        )
+        self.approve_all_button.config(
+            state="normal" if not busy and any(not c.duplicate for c in self.plan) else "disabled",
+        )
+        self.undo_button.config(
+            state="normal" if not busy and self.root_dir else "disabled",
+        )
+        self.cancel_operation_button.config(
+            state="normal" if self.operation_in_progress else "disabled",
+        )
 
     def choose(self):
+        if self.scan_in_progress or self.operation_in_progress:
+            return
         selected = filedialog.askdirectory(title="Choose a folder to organise")
         if selected:
             try:
                 self.root_dir = validate_root(Path(selected))
                 self.path_label.config(text=str(self.root_dir))
-                self.plan = []; self.table.delete(*self.table.get_children())
-            except Exception as exc: messagebox.showerror("Folder not allowed", str(exc))
+                self.plan = []
+                self.table.delete(*self.table.get_children())
+                self.stats_label.config(text="Folder selected. Scan to build a preview.")
+                self._refresh_controls()
+            except Exception as exc:
+                messagebox.showerror("Folder not allowed", str(exc))
 
     def do_scan(self):
         if not self.root_dir:
-            messagebox.showinfo("Choose folder", "Select a folder first."); return
-        if self.scan_in_progress:
+            messagebox.showinfo("Choose folder", "Select a folder first.")
+            return
+        if self.scan_in_progress or self.operation_in_progress:
             return
         self.scan_in_progress = True
         self.cancel_event = threading.Event()
         self.plan = []
         self.table.delete(*self.table.get_children())
+        self.operation_progress.set(0)
         self.stats_label.config(text="Scanning folder in background…")
-        self.scan_button.config(state="disabled")
-        self.cancel_button.config(state="normal")
         self.configure(cursor="watch")
+        self._refresh_controls()
         model = self.local_model.get().strip() if self.local_ai_enabled.get() else None
-        threading.Thread(target=self._scan_worker, args=(self.root_dir, model, self.cancel_event), daemon=True).start()
+        threading.Thread(
+            target=self._scan_worker,
+            args=(self.root_dir, model, self.cancel_event),
+            daemon=True,
+            name="TandaoScan",
+        ).start()
 
     def cancel_scan(self):
         if self.scan_in_progress:
@@ -497,9 +584,13 @@ class App(tk.Tk):
 
     def _scan_worker(self, root, local_ai_model=None, cancel_event=None):
         try:
-            result = scan(root, local_ai_model=local_ai_model, index_path=DB_PATH,
-                          progress=lambda count, path: self.scan_results.put(("progress", (count, path))),
-                          cancel_event=cancel_event)
+            result = scan(
+                root,
+                local_ai_model=local_ai_model,
+                index_path=DB_PATH,
+                progress=lambda count, path: self.scan_results.put(("progress", (count, path))),
+                cancel_event=cancel_event,
+            )
             self.scan_results.put(("ok", result))
         except ScanCancelled:
             self.scan_results.put(("cancelled", None))
@@ -507,7 +598,6 @@ class App(tk.Tk):
             self.scan_results.put(("error", str(exc)))
 
     def _poll_scan(self):
-        finished = False
         while True:
             try:
                 kind, payload = self.scan_results.get_nowait()
@@ -517,55 +607,191 @@ class App(tk.Tk):
                 count, path = payload
                 self.stats_label.config(text=f"Scanning… {count:,} files checked • {Path(path).name}")
                 continue
-            finished = True
             self.scan_in_progress = False
-            self.scan_button.config(state="normal")
-            self.cancel_button.config(state="disabled")
             self.configure(cursor="")
             if kind == "cancelled":
                 self.plan = []
                 self.table.delete(*self.table.get_children())
-                self.stats_label.config(text="Scan cancelled. No partial preview is available; scan again to build a complete preview.")
+                self.stats_label.config(
+                    text="Scan cancelled. No partial preview is available; scan again to build a complete preview.",
+                )
             elif kind == "error":
                 self.stats_label.config(text="Scan failed.")
                 messagebox.showerror("Scan failed", payload)
             else:
                 self.plan, totals, size = payload
                 for i, candidate in enumerate(self.plan):
-                    status = "Duplicate — review" if candidate.duplicate else (f"Local AI {candidate.confidence:.0%}" if candidate.classification_source == "local AI" else "Ready for approval")
-                    self.table.insert("", "end", iid=str(i), values=(str(candidate.source), str(candidate.destination), f"{candidate.size:,} B", status))
-                self.stats_label.config(text=f"{sum(totals.values()):,} files • {size / (1024**3):.2f} GB • {len(self.plan)} proposed moves • {sum(item.duplicate for item in self.plan)} duplicate candidates • {sum(item.classification_source == 'local AI' for item in self.plan)} local-AI classifications")
+                    status = (
+                        "Duplicate — review" if candidate.duplicate
+                        else (f"Local AI {candidate.confidence:.0%}"
+                              if candidate.classification_source == "local AI"
+                              else "Ready for approval")
+                    )
+                    self.table.insert(
+                        "", "end", iid=str(i),
+                        values=(
+                            str(candidate.source), str(candidate.destination),
+                            f"{candidate.size:,} B", status,
+                        ),
+                    )
+                self.stats_label.config(
+                    text=(
+                        f"{sum(totals.values()):,} files • {size / (1024**3):.2f} GB • "
+                        f"{len(self.plan)} proposed moves • "
+                        f"{sum(item.duplicate for item in self.plan)} duplicate candidates • "
+                        f"{sum(item.classification_source == 'local AI' for item in self.plan)} local-AI classifications"
+                    ),
+                )
+            self._refresh_controls()
         self.after(150, self._poll_scan)
+
     def _apply(self, items):
-        if not items: messagebox.showinfo("Nothing to do", "No eligible moves selected."); return
-        if not messagebox.askyesno("Confirm file movements", f"Move {len(items)} files into category folders? No files will be deleted."):
+        if self.scan_in_progress or self.operation_in_progress:
             return
-        moved, errors = execute(items, self.root_dir, self.journal)
-        self.do_scan()
-        message = f"Moved {moved} files."
-        if errors: message += "\n\nNot moved:\n" + "\n".join(errors[:12])
-        messagebox.showinfo("Organisation complete", message)
+        if not items:
+            messagebox.showinfo("Nothing to do", "No eligible moves selected.")
+            return
+        if not self.root_dir:
+            messagebox.showinfo("Choose folder", "Select a folder first.")
+            return
+        if not messagebox.askyesno(
+            "Confirm file movements",
+            f"Move {len(items)} files into category folders? No files will be deleted.",
+        ):
+            return
+        self._start_operation("move", list(items))
+
+    def _start_operation(self, action, items=None):
+        if self.scan_in_progress or self.operation_in_progress or not self.root_dir:
+            return
+        self.operation_in_progress = True
+        self.operation_cancel_event = threading.Event()
+        self.operation_progress.set(0)
+        label = "Moving approved files…" if action == "move" else "Restoring the last batch…"
+        self.stats_label.config(text=label)
+        self.configure(cursor="watch")
+        self._refresh_controls()
+        threading.Thread(
+            target=self._operation_worker,
+            args=(action, self.root_dir, items or [], self.operation_cancel_event),
+            daemon=True,
+            name="TandaoFileOperation",
+        ).start()
+
+    def _operation_worker(self, action, root, items, cancel_event):
+        try:
+            # SQLite connections are thread-affine: use a worker-owned connection.
+            journal = Journal(DB_PATH)
+            try:
+                report = lambda completed, total, name: self.operation_results.put(
+                    ("progress", (action, completed, total, name)),
+                )
+                if action == "move":
+                    count, errors = execute(
+                        items, root, journal, progress=report, cancel_event=cancel_event,
+                    )
+                else:
+                    count, errors = undo_last(
+                        journal, root, progress=report, cancel_event=cancel_event,
+                    )
+            finally:
+                journal.close()
+            self.operation_results.put(("ok", (action, count, errors)))
+        except OperationCancelled as exc:
+            self.operation_results.put(
+                ("cancelled", (action, exc.succeeded, exc.errors, exc.processed)),
+            )
+        except Exception as exc:
+            self.operation_results.put(("error", (action, str(exc))))
+
+    def cancel_operation(self):
+        if self.operation_in_progress:
+            self.operation_cancel_event.set()
+            self.cancel_operation_button.config(state="disabled")
+            self.stats_label.config(
+                text="Cancellation requested; finishing the current atomic file operation…",
+            )
+
+    def _poll_operation(self):
+        while True:
+            try:
+                kind, payload = self.operation_results.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "progress":
+                action, completed, total, name = payload
+                percent = (100.0 * completed / total) if total else 100.0
+                self.operation_progress.set(percent)
+                verb = "Moving" if action == "move" else "Restoring"
+                self.stats_label.config(
+                    text=f"{verb} files… {completed:,}/{total:,} processed • {name}",
+                )
+                continue
+
+            self.operation_in_progress = False
+            self.configure(cursor="")
+            if kind == "ok":
+                action, count, errors = payload
+                verb = "Moved" if action == "move" else "Restored"
+                message = f"{verb} {count} files."
+                if errors:
+                    message += "\n\nNot completed:\n" + "\n".join(errors[:12])
+                self.stats_label.config(text=message.splitlines()[0])
+                self._refresh_controls()
+                messagebox.showinfo("File operation complete", message)
+            elif kind == "cancelled":
+                action, count, errors, processed = payload
+                verb = "Moved" if action == "move" else "Restored"
+                message = (
+                    f"Operation cancelled safely after processing {processed} of the requested files. "
+                    f"{verb} {count} files. Remaining files were not attempted."
+                )
+                if errors:
+                    message += "\n\nNot completed:\n" + "\n".join(errors[:12])
+                self.stats_label.config(text=f"Cancelled. {verb} {count} files; {processed} processed.")
+                self._refresh_controls()
+                messagebox.showinfo("Operation cancelled", message)
+            else:
+                action, detail = payload
+                self.stats_label.config(text="File operation stopped unexpectedly; rescan before continuing.")
+                self._refresh_controls()
+                messagebox.showerror("File operation failed", detail)
+
+            # Refresh the preview from disk after any attempted operation so
+            # it cannot retain stale candidates from before the file changes.
+            if self.root_dir:
+                self.after(150, self.do_scan)
+        self.after(150, self._poll_operation)
 
     def approve_selected(self):
         indices = [int(x) for x in self.table.selection()]
-        self._apply([self.plan[i] for i in indices if i < len(self.plan)])
+        self._apply([self.plan[i] for i in indices if 0 <= i < len(self.plan)])
 
     def approve_all(self):
         self._apply([c for c in self.plan if not c.duplicate])
 
     def undo(self):
-        if not self.root_dir:
-            messagebox.showinfo("Choose folder", "Select the folder containing the previous batch."); return
-        if not messagebox.askyesno("Undo last batch", "Restore the most recent moved batch? Existing files will never be overwritten."):
+        if self.scan_in_progress or self.operation_in_progress:
             return
-        count, errors = undo_last(self.journal, self.root_dir)
-        self.do_scan()
-        msg = f"Restored {count} files."
-        if errors: msg += "\n\nNot restored:\n" + "\n".join(errors[:12])
-        messagebox.showinfo("Recovery", msg)
+        if not self.root_dir:
+            messagebox.showinfo("Choose folder", "Select the folder containing the previous batch.")
+            return
+        if not messagebox.askyesno(
+            "Undo last batch",
+            "Restore the most recent moved batch? Existing files will never be overwritten.",
+        ):
+            return
+        self._start_operation("undo")
 
     def on_close(self):
-        self.journal.close(); self.destroy()
+        if self.scan_in_progress or self.operation_in_progress:
+            messagebox.showwarning(
+                "Operation in progress",
+                "Cancel the active task and wait for it to finish before closing the application.",
+            )
+            return
+        self.journal.close()
+        self.destroy()
 
 if __name__ == "__main__":
     APP_DIR.mkdir(parents=True, exist_ok=True)
