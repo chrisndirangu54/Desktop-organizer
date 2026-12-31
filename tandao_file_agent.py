@@ -74,11 +74,27 @@ def category_for(path: Path) -> str:
             return category
     return "Other"
 
-def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
+def sha256_file(path: Path, chunk_size: int = 1024 * 1024, cancel_event=None, progress=None) -> str:
+    """Hash a file in bounded chunks, optionally supporting cooperative cancellation.
+
+    Cancellation is checked before every read and after the final read. The
+    progress callback receives the cumulative number of bytes consumed.
+    """
     digest = hashlib.sha256()
+    bytes_read = 0
     with path.open("rb") as stream:
-        while chunk := stream.read(chunk_size):
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                raise ScanCancelled()
+            chunk = stream.read(chunk_size)
+            if not chunk:
+                break
             digest.update(chunk)
+            bytes_read += len(chunk)
+            if progress is not None:
+                progress(bytes_read)
+    if cancel_event is not None and cancel_event.is_set():
+        raise ScanCancelled()
     return digest.hexdigest()
 
 TEXT_AI_SUFFIXES = {".txt", ".md", ".csv", ".json", ".yml", ".yaml", ".py", ".js", ".ts", ".tsx", ".jsx", ".html", ".css", ".java", ".c", ".cpp", ".go", ".rs"}
@@ -204,7 +220,7 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
                             if cached and cached[0]:
                                 digest = cached[0]
                         if digest is None:
-                            digest = sha256_file(src)
+                            digest = sha256_file(src, cancel_event=cancel_event)
                         fingerprints[str(src)] = digest
                         if digest in hashes:
                             duplicate_paths.add(str(src))
