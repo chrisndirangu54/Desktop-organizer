@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tandao_file_agent import Journal, execute, scan, undo_last, validate_root
+from tandao_file_agent import Journal, execute, move_no_replace, scan, undo_last, validate_root
 
 
 class FileAgentTests(unittest.TestCase):
@@ -87,6 +87,16 @@ class FileAgentTests(unittest.TestCase):
         self.assertEqual((destination / "notes.txt").read_text(), "keep")
         self.assertTrue(source.exists())
         self.assertTrue(errors)
+
+    def test_move_rejects_source_identity_mismatch_without_losing_source(self):
+        source = self.root / "source.txt"
+        destination = self.root / "destination.txt"
+        source.write_text("keep me", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "identity changed"):
+            move_no_replace(source, destination, expected_identity=(0, 0))
+        self.assertTrue(source.exists())
+        self.assertEqual(source.read_text(encoding="utf-8"), "keep me")
+        self.assertFalse(destination.exists())
 
     def test_unknown_files_are_not_moved(self):
         source = self.root / "opaque.bin"
