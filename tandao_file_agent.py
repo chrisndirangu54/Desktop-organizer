@@ -364,6 +364,7 @@ class App(tk.Tk):
         self.journal = Journal()
         self.scan_results = queue.Queue()
         self.scan_in_progress = False
+        self.cancel_event = threading.Event()
         self.local_ai_enabled = tk.BooleanVar(value=False)
         self.local_model = tk.StringVar(value="qwen2.5:3b")
         self.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -383,6 +384,8 @@ class App(tk.Tk):
         ttk.Button(bar, text="Choose folder", command=self.choose).pack(side="right", padx=4)
         self.scan_button = ttk.Button(bar, text="Scan & preview", command=self.do_scan)
         self.scan_button.pack(side="right", padx=4)
+        self.cancel_button = ttk.Button(bar, text="Cancel scan", command=self.cancel_scan, state="disabled")
+        self.cancel_button.pack(side="right", padx=4)
         ai_bar = ttk.Frame(top); ai_bar.pack(fill="x", pady=(8, 0))
         ttk.Checkbutton(ai_bar, text="Use optional local AI (Ollama on this PC only)", variable=self.local_ai_enabled).pack(side="left")
         ttk.Label(ai_bar, text="Model").pack(side="left", padx=(12, 4))
@@ -420,40 +423,63 @@ class App(tk.Tk):
         if self.scan_in_progress:
             return
         self.scan_in_progress = True
+        self.cancel_event = threading.Event()
         self.plan = []
         self.table.delete(*self.table.get_children())
         self.stats_label.config(text="Scanning folder in background…")
         self.scan_button.config(state="disabled")
+        self.cancel_button.config(state="normal")
         self.configure(cursor="watch")
         model = self.local_model.get().strip() if self.local_ai_enabled.get() else None
-        threading.Thread(target=self._scan_worker, args=(self.root_dir, model), daemon=True).start()
+        threading.Thread(target=self._scan_worker, args=(self.root_dir, model, self.cancel_event), daemon=True).start()
 
-    def _scan_worker(self, root, local_ai_model=None):
+    def cancel_scan(self):
+        if self.scan_in_progress:
+            self.cancel_event.set()
+            self.stats_label.config(text="Cancellation requested; safely stopping scan…")
+            self.cancel_button.config(state="disabled")
+
+    def _scan_worker(self, root, local_ai_model=None, cancel_event=None):
         try:
-            self.scan_results.put(("ok", scan(root, local_ai_model=local_ai_model, index_path=DB_PATH)))
+            result = scan(root, local_ai_model=local_ai_model, index_path=DB_PATH,
+                          progress=lambda count, path: self.scan_results.put(("progress", (count, path))),
+                          cancel_event=cancel_event)
+            self.scan_results.put(("ok", result))
+        except ScanCancelled:
+            self.scan_results.put(("cancelled", None))
         except Exception as exc:
             self.scan_results.put(("error", str(exc)))
 
     def _poll_scan(self):
-        try:
-            kind, payload = self.scan_results.get_nowait()
-        except queue.Empty:
-            self.after(150, self._poll_scan)
-            return
-        self.scan_in_progress = False
-        self.scan_button.config(state="normal")
-        self.configure(cursor="")
-        if kind == "error":
-            self.stats_label.config(text="Scan failed.")
-            messagebox.showerror("Scan failed", payload)
-        else:
-            self.plan, totals, size = payload
-            for i, candidate in enumerate(self.plan):
-                status = "Duplicate — review" if candidate.duplicate else (f"Local AI {candidate.confidence:.0%}" if candidate.classification_source == "local AI" else "Ready for approval")
-                self.table.insert("", "end", iid=str(i), values=(str(candidate.source), str(candidate.destination), f"{candidate.size:,} B", status))
-            self.stats_label.config(text=f"{sum(totals.values()):,} files • {size / (1024**3):.2f} GB • {len(self.plan)} proposed moves • {sum(item.duplicate for item in self.plan)} duplicate candidates • {sum(item.classification_source == "local AI" for item in self.plan)} local-AI classifications")
+        finished = False
+        while True:
+            try:
+                kind, payload = self.scan_results.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "progress":
+                count, path = payload
+                self.stats_label.config(text=f"Scanning… {count:,} files checked • {Path(path).name}")
+                continue
+            finished = True
+            self.scan_in_progress = False
+            self.scan_button.config(state="normal")
+            self.cancel_button.config(state="disabled")
+            self.configure(cursor="")
+            if kind == "cancelled":
+                self.plan = []
+                self.table.delete(*self.table.get_children())
+                self.stats_label.config(text="Scan cancelled. No partial preview is available; scan again to build a complete preview.")
+            elif kind == "error":
+                self.stats_label.config(text="Scan failed.")
+                messagebox.showerror("Scan failed", payload)
+            else:
+                self.plan, totals, size = payload
+                for i, candidate in enumerate(self.plan):
+                    status = "Duplicate — review" if candidate.duplicate else (f"Local AI {candidate.confidence:.0%}" if candidate.classification_source == "local AI" else "Ready for approval")
+                    self.table.insert("", "end", iid=str(i), values=(str(candidate.source), str(candidate.destination), f"{candidate.size:,} B", status))
+                self.stats_label.config(text=f"{sum(totals.values()):,} files • {size / (1024**3):.2f} GB • {len(self.plan)} proposed moves • {sum(item.duplicate for item in self.plan)} duplicate candidates • {sum(item.classification_source == 'local AI' for item in self.plan)} local-AI classifications")
         self.after(150, self._poll_scan)
-
     def _apply(self, items):
         if not items: messagebox.showinfo("Nothing to do", "No eligible moves selected."); return
         if not messagebox.askyesno("Confirm file movements", f"Move {len(items)} files into category folders? No files will be deleted."):
