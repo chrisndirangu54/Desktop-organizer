@@ -10,3 +10,8 @@ dist/
 
 # Local editor settings
 .vscode/
+
+# Website
+node_modules/
+.firebase/
+*-debug.log

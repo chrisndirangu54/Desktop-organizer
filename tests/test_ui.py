@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import tandao_file_agent as agent
+import ui_theme
 
 
 class OrganizeUiTests(unittest.TestCase):
@@ -36,6 +37,13 @@ class OrganizeUiTests(unittest.TestCase):
                 return
             self.assertLess(time.monotonic(), deadline, "Timed out waiting for background work")
             time.sleep(0.01)
+
+    def test_bundled_icons_load_and_the_app_survives_without_them(self):
+        self.assertTrue(self.app.organize_button.cget("image"))
+        self.assertIn("Images/disabled", self.app.ui_icons)
+        with patch.object(ui_theme, "ASSETS", Path(self.tmp.name)):
+            self.assertEqual(ui_theme.load_icons(self.app, round), {})
+            self.assertEqual(set(ui_theme.category_icons(self.app, round, {})), set(agent.CATEGORIES))
 
     def test_every_category_has_a_colour(self):
         self.assertEqual(set(agent.CATEGORIES), set(self.app.icons))

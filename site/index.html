@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>File organizer for Windows, with undo | Tandao File Intelligence</title>
+<meta name="description" content="Sort a messy Downloads folder into nine tidy folders. Tandao File Intelligence previews every move, never deletes a file, and can undo any organize. Free for Windows 10 and 11.">
+<link rel="canonical" href="%VITE_SITE_URL%/">
+<meta name="theme-color" content="#07110D">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Tandao File Intelligence">
+<meta property="og:title" content="Organize a messy folder in seconds">
+<meta property="og:description" content="A Windows file organizer that previews every move and can undo any of them.">
+<meta property="og:url" content="%VITE_SITE_URL%/">
+<meta property="og:image" content="%VITE_SITE_URL%/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A laptop with files flying into nine coloured folders">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Tandao File Intelligence",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Windows 10, Windows 11",
+  "description": "A local-first Windows file organizer that sorts loose files into folders by type, previews every move and can undo any organize.",
+  "url": "%VITE_SITE_URL%/",
+  "image": "%VITE_SITE_URL%/og.jpg",
+  "downloadUrl": "https://github.com/chrisndirangu54/Desktop-organizer/archive/refs/heads/main.zip",
+  "softwareRequirements": "Python 3.10 or newer with Tkinter",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
+<link rel="preload" as="image" href="/poster-wide.webp" type="image/webp" media="(min-aspect-ratio: 95/100)" fetchpriority="high">
+<link rel="preload" as="image" href="/poster-tall.webp" type="image/webp" media="(max-aspect-ratio: 95/100)" fetchpriority="high">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/barlow/files/barlow-latin-400-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/barlow-semi-condensed/files/barlow-semi-condensed-latin-600-normal.woff2">
+<link rel="stylesheet" href="/src/style.css">
+<script type="module" src="/src/main.js"></script>
+</head>
+<body>
+<a class="skip" href="#download">Skip to download</a>
+
+<header class="bar">
+  <a class="brand" href="/"><img src="/favicon.svg" width="32" height="32" alt=""> Tandao File Intelligence</a>
+  <nav aria-label="Main">
+    <a href="#preview">How it works</a>
+    <a href="#questions">Questions</a>
+    <a class="button small" href="#download">Get the app</a>
+  </nav>
+</header>
+
+<main>
+  <section class="story" id="story" aria-label="See it organize a folder">
+    <div class="stage">
+      <picture class="poster" aria-hidden="true">
+        <source media="(max-aspect-ratio: 95/100)" srcset="/poster-tall.webp">
+        <img src="/poster-wide.webp" alt="" fetchpriority="high">
+      </picture>
+      <canvas id="scene" role="img" aria-label="A laptop opens, loose files spill out of its screen, and each one flies into a matching folder"></canvas>
+
+      <div class="beat on" data-from="0" data-to="0.1">
+        <h1>Organize a messy folder in seconds</h1>
+        <p>Tandao File Intelligence sorts loose files on your Windows PC into folders by type. You see every move first, and you can undo any of them.</p>
+        <a class="button" href="#download">{{icon:download}} Get it for Windows</a>
+        <p class="hint">Scroll to organize this one</p>
+      </div>
+      <div class="beat" data-from="0.13" data-to="0.39">
+        <h2>Everything lands in Downloads</h2>
+        <p>Invoices, photos, 3D models, that zip from last spring. Fifty-four files, no order.</p>
+      </div>
+      <div class="beat" data-from="0.43" data-to="0.8">
+        <h2>Each file goes where it belongs</h2>
+        <p>Nine folders, sorted by type. If a name is already taken, the file stays put instead of overwriting anything.</p>
+      </div>
+      <div class="beat" data-from="0.84" data-to="1.01">
+        <h2>Now scroll back up. That’s undo.</h2>
+        <p>Every organize is saved in History. Pick any one, even an old one, and its files go back where they were.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="drawers" aria-label="Before and after">
+    <figure><img src="/src/img/drawers-loose-1440.webp" srcset="/src/img/drawers-loose-720.webp 720w, /src/img/drawers-loose-1440.webp 1440w" sizes="(max-width: 40rem) 100vw, 70vw" width="1440" height="952" loading="lazy" decoding="async" alt="Wooden card catalogue drawers dumped in a heap"><figcaption>Your Downloads folder now</figcaption></figure>
+    <figure><img src="/src/img/drawers-sorted-1440.webp" srcset="/src/img/drawers-sorted-720.webp 720w, /src/img/drawers-sorted-1440.webp 1440w" sizes="(max-width: 40rem) 100vw, 75vw" width="1440" height="900" loading="lazy" decoding="async" alt="A long wall of labelled card catalogue drawers, all closed and in order"><figcaption>After one organize</figcaption></figure>
+  </section>
+
+  <section class="preview" id="preview">
+    <div class="intro">
+      <h2>See every move before it happens</h2>
+      <p>Choose a folder and the app shows where each file would go. Nothing moves until you press Organize and confirm.</p>
+    </div>
+    <img class="shot" src="/src/img/app.webp" width="1618" height="930" loading="lazy" decoding="async" alt="The app listing files with their current location and destination folder, above a button that reads Organize 13 files">
+    <ul class="notes">
+      <li><h3>Do it all, or just some</h3><p>Organize everything, one category, or only the files you select. The button always says how many.</p></li>
+      <li><h3>Spot duplicates</h3><p>Exact copies are labelled, even when their names differ. They’re kept, never deleted.</p></li>
+      <li><h3>Find things again</h3><p>Search by name, type or size, and see files that look related.</p></li>
+    </ul>
+  </section>
+
+  <section class="cabinet" aria-labelledby="cabinet-title">
+    <h2 id="cabinet-title">Nine folders, over 60 file types</h2>
+    <p class="lede">Anything it doesn’t recognise is left exactly where it is.</p>
+    <ul class="rail">
+      <li style="--c:#2F5D8C"><h3>Documents</h3><p>{{icon:file-text}} PDF, Word, text, Markdown</p></li>
+      <li style="--c:#4B6B1F"><h3>Spreadsheets</h3><p>{{icon:table-2}} Excel, CSV, OpenDocument</p></li>
+      <li style="--c:#A8441B"><h3>Presentations</h3><p>{{icon:presentation}} PowerPoint, OpenDocument</p></li>
+      <li style="--c:#7A3E86"><h3>Images</h3><p>{{icon:image}} JPG, PNG, GIF, WebP, SVG</p></li>
+      <li style="--c:#4A4FA3"><h3>3D models</h3><p>{{icon:box}} GLB, STL, OBJ, FBX, STEP</p></li>
+      <li style="--c:#A02C4A"><h3>Video</h3><p>{{icon:film}} MP4, MOV, MKV, WebM</p></li>
+      <li style="--c:#0E6B78"><h3>Audio</h3><p>{{icon:music}} MP3, WAV, FLAC, M4A</p></li>
+      <li style="--c:#6B5433"><h3>Archives</h3><p>{{icon:archive}} ZIP, 7Z, RAR, TAR</p></li>
+      <li style="--c:#3D4457"><h3>Code</h3><p>{{icon:code}} Python, JavaScript, HTML, JSON</p></li>
+    </ul>
+  </section>
+
+  <section class="promises" aria-labelledby="promises-title">
+    <h2 id="promises-title">It will never</h2>
+    <dl>
+      <div><dt>delete a file</dt><dd>It only moves files. There is no delete feature anywhere in the app.</dd></div>
+      <div><dt>overwrite a file</dt><dd>If the name is taken, the file stays where it is and the list tells you why.</dd></div>
+      <div><dt>upload your files</dt><dd>Everything runs on your PC. The optional AI sorting uses Ollama on the same computer.</dd></div>
+      <div><dt>empty your subfolders without asking</dt><dd>Projects and existing folders are left alone unless you turn that on.</dd></div>
+    </dl>
+  </section>
+
+  <section class="download" id="download">
+    <div>
+      <h2>Get Tandao File Intelligence</h2>
+      <p>Free for Windows 10 and 11. It runs on Python, so you’ll need <a href="https://www.python.org/downloads/windows/" rel="noopener">Python 3.10 or newer</a> first.</p>
+      <a class="button light" href="https://github.com/chrisndirangu54/Desktop-organizer/archive/refs/heads/main.zip">{{icon:download}} Download ZIP</a>
+      <p class="source"><a href="https://github.com/chrisndirangu54/Desktop-organizer" rel="noopener">Read the source on GitHub</a></p>
+    </div>
+    <ol>
+      <li><h3>Extract the ZIP</h3><p>Right-click it in File Explorer and choose Extract All.</p></li>
+      <li><h3>Open the folder in PowerShell</h3><p>Click the address bar, type <kbd>powershell</kbd> and press Enter.</p></li>
+      <li><h3>Start the app</h3>
+        <div class="command"><code id="command">py -3 tandao_file_agent.py</code><button type="button" id="copy">Copy</button></div>
+      </li>
+    </ol>
+  </section>
+
+  <section class="questions" id="questions">
+    <h2>Questions</h2>
+    <div>
+      <details><summary>Can I put my files back after organizing?</summary><p>Yes. Open the History tab, select any organize and choose “Undo this organize”. Edits you’ve made since then are kept.</p></details>
+      <details><summary>Is it safe to use on my Downloads folder?</summary><p>Yes, that’s what it’s for. Only loose files are moved, and files in subfolders stay where they are. Windows system folders and whole drives can’t be chosen.</p></details>
+      <details><summary>Why isn’t there an installer?</summary><p>The app is shared as source code, so you can read exactly what it does before running it. That’s also why it needs Python.</p></details>
+      <details><summary>Does it use AI?</summary><p>Not by default. Files are sorted by type. If you install Ollama, you can let a model on your own PC sort small text files by what they say.</p></details>
+      <details><summary>Does it work on Mac or Linux?</summary><p>It’s built and tested for Windows 10 and 11 only.</p></details>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>Tandao File Intelligence</p>
+  <p>Laptop based on <a href="https://sketchfab.com/3d-models/energyos-notebook-a5483e74a73143cdb3a453ebd167ce06" rel="noopener">EnergyOS notebook</a> by cheb_max, <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener license">CC BY 4.0</a>, with the logo removed and the screen replaced. Drawer photos by <a href="https://commons.wikimedia.org/wiki/File:2007_2099394562_card_catalog.jpg" rel="noopener">Justin Henry</a> and <a href="https://commons.wikimedia.org/wiki/File:2009_3962573662_card_catalog.jpg" rel="noopener">Stuart Caie</a>, <a href="https://creativecommons.org/licenses/by/2.0/" rel="noopener license">CC BY 2.0</a>, cropped and colour adjusted. Icons by <a href="https://lucide.dev" rel="noopener">Lucide</a>.</p>
+</footer>
+</body>
+</html>
