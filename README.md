@@ -71,8 +71,8 @@ The executable is written to `dist/TandaoFileIntelligence.exe`. GitHub Actions a
 - Undo refuses to overwrite an occupied original path.
 - Exact duplicate candidates are flagged and never included in bulk approval.
 - Unknown extensions are left untouched.
-- Hashing is currently limited to files no larger than 128 MiB to bound scan cost.
-- Recursive scanning runs on a background worker so the Tkinter interface remains responsive while a folder is indexed. Progress is currently reported at scan completion rather than as a per-file progress stream; very large scans can still be I/O intensive.
+- Hashing is currently limited to files no larger than 128 MiB to bound scan cost. SHA-256 is computed in 1 MiB chunks, with cancellation checks between chunks.
+- Recursive scanning runs on a background worker, reports live file-count progress, and supports cooperative cancellation between files and between SHA-256 chunks. A cancelled scan discards its partial results. An in-flight local Ollama request remains bounded by its 8-second timeout and is not forcibly interrupted; cancellation is observed when that request returns.
 - Classification defaults to deterministic extension-based rules, with optional confidence-gated semantic classification through local Ollama for eligible text files. Semantic full-text search, incremental content indexing, system-tray operation, background watching, and administrator policy management are not yet included.
 
 ## Local data
