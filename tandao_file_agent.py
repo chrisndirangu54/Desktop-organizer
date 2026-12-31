@@ -34,6 +34,7 @@ class Candidate:
     mtime_ns: int
     inode: int
     duplicate: bool = False
+    fingerprint: str | None = None
 
 def _is_within(path: Path, root: Path) -> bool:
     try:
@@ -78,6 +79,7 @@ def scan(root: Path) -> tuple[list[Candidate], dict[str, int], int]:
     root = validate_root(root)
     candidates: list[Candidate] = []
     hashes: dict[str, str] = {}
+    fingerprints: dict[str, str] = {}
     duplicate_paths: set[str] = set()
     totals: dict[str, int] = {}
     bytes_total = 0
@@ -101,6 +103,7 @@ def scan(root: Path) -> tuple[list[Candidate], dict[str, int], int]:
                 key = f"{st.st_size}"
                 if st.st_size <= 128 * 1024 * 1024:
                     digest = sha256_file(src)
+                    fingerprints[str(src)] = digest
                     if digest in hashes:
                         duplicate_paths.add(str(src))
                         duplicate_paths.add(hashes[digest])
@@ -114,7 +117,7 @@ def scan(root: Path) -> tuple[list[Candidate], dict[str, int], int]:
             except (OSError, PermissionError):
                 continue
     result = [Candidate(c.source, c.destination, c.size, c.mtime_ns, c.inode,
-                        str(c.source) in duplicate_paths) for c in candidates]
+                        str(c.source) in duplicate_paths, fingerprints.get(str(c.source))) for c in candidates]
     return result, totals, bytes_total
 
 class Journal:
@@ -145,6 +148,19 @@ class Journal:
     def close(self):
         self.db.close()
 
+def move_no_replace(source: Path, destination: Path) -> None:
+    """Move without replacing an existing destination; fail closed if hard links are unavailable."""
+    os.link(source, destination, follow_symlinks=False)
+    try:
+        os.unlink(source)
+    except Exception:
+        try:
+            os.unlink(destination)
+        except OSError:
+            pass
+        raise
+
+
 def execute(candidates: list[Candidate], root: Path, journal: Journal) -> tuple[int, list[str]]:
     root = validate_root(root)
     batch = hashlib.sha256(f"{time.time_ns()}".encode()).hexdigest()[:16]
@@ -158,6 +174,8 @@ def execute(candidates: list[Candidate], root: Path, journal: Journal) -> tuple[
             st = src.stat(follow_symlinks=False)
             if src.is_symlink() or not src.is_file() or st.st_size != c.size or st.st_mtime_ns != c.mtime_ns or getattr(st, "st_ino", 0) != c.inode:
                 raise ValueError("File changed since preview; rescan required.")
+            if c.fingerprint and sha256_file(src) != c.fingerprint:
+                raise ValueError("File content changed since preview; rescan required.")
             if c.duplicate:
                 raise ValueError("Duplicate candidate requires manual review; not moved.")
             if dst.exists():
@@ -165,12 +183,12 @@ def execute(candidates: list[Candidate], root: Path, journal: Journal) -> tuple[
             dst.parent.mkdir(parents=True, exist_ok=True)
             if not _is_within(dst.parent, root):
                 raise ValueError("Destination directory escaped selected root.")
-            # os.rename is atomic on the same volume and does not overwrite on Windows.
-            os.rename(src, dst)
+            # Atomic hard-link creation refuses an existing destination; unlink source second.
+            move_no_replace(src, dst)
             try:
                 journal.record(batch, src, dst)
             except Exception:
-                os.rename(dst, src)
+                move_no_replace(dst, src)
                 raise
             moved += 1
         except Exception as exc:
@@ -192,7 +210,7 @@ def undo_last(journal: Journal, root: Path) -> tuple[int, list[str]]:
             if src.exists():
                 raise FileExistsError("Original path is occupied; refusing to overwrite.")
             src.parent.mkdir(parents=True, exist_ok=True)
-            os.rename(dst, src)
+            move_no_replace(dst, src)
             journal.mark_undone(op_id)
             restored += 1
         except Exception as exc:
