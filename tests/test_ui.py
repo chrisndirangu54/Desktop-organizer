@@ -73,6 +73,28 @@ class OrganizeUiTests(unittest.TestCase):
         self.assertTrue((self.root / "nested" / "c.png").exists())
         self.assertTrue((self.root / "Documents" / "a.pdf").exists())
 
+    def test_history_undoes_an_older_organize_without_a_chosen_folder(self):
+        self.app.open_folder(self.root)
+        self.settle()
+        with patch.object(agent.messagebox, "askyesno", return_value=True):
+            self.app.organize_button.invoke()
+            self.settle()
+            (self.root / "later.pdf").write_text("later", encoding="utf-8")
+            self.app.do_scan()
+            self.settle()
+            self.app.organize_button.invoke()
+            self.settle()
+            self.assertEqual(len(self.app.history_entries), 2)
+            self.app.root_dir = None
+            self.app.history_tree.selection_set(self.app.history_entries[1].batch)
+            self.app.update()
+            self.app.history_undo_button.invoke()
+            self.settle()
+        self.assertTrue((self.root / "a.pdf").exists())
+        self.assertTrue((self.root / "Documents" / "later.pdf").exists())
+        self.assertEqual(self.app.stats_label.cget("text"), "Put back 2 files.")
+        self.assertEqual(str(self.app.history_undo_button.cget("state")), "disabled")
+
     def test_organize_then_undo(self):
         self.app.include_subfolders.set(True)
         self.app.open_folder(self.root)

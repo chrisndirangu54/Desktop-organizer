@@ -257,6 +257,19 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
         ))
     return result, totals, bytes_total
 
+@dataclass(frozen=True)
+class HistoryEntry:
+    batch: str
+    created: float
+    total: int
+    undone: int
+    root: Path
+
+    @property
+    def remaining(self) -> int:
+        return self.total - self.undone
+
+
 class Journal:
     def __init__(self, db_path: Path = DB_PATH):
         db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -277,6 +290,25 @@ class Journal:
         if not row:
             return []
         return self.db.execute("SELECT id,source,destination FROM operations WHERE batch=? AND status='moved' AND undone=0 ORDER BY id DESC", row).fetchall()
+
+    def pending(self, batch: str):
+        """Moves from one batch that have not been put back, newest first."""
+        return self.db.execute("SELECT id,source,destination FROM operations WHERE batch=? AND status='moved' AND undone=0 ORDER BY id DESC", (batch,)).fetchall()
+
+    def history(self) -> list[HistoryEntry]:
+        """Every recorded organize, newest first."""
+        rows = self.db.execute(
+            """SELECT batch, MIN(created), COUNT(*), SUM(undone), MIN(destination)
+            FROM operations WHERE status='moved' GROUP BY batch ORDER BY MIN(id) DESC""",
+        ).fetchall()
+        # Destinations are always <organized folder>/<category>/<name>.
+        return [
+            HistoryEntry(batch, created, total, undone, Path(destination).parent.parent)
+            for batch, created, total, undone, destination in rows
+        ]
+
+    def batch_files(self, batch: str, limit: int = 500):
+        return self.db.execute("SELECT source,destination,undone FROM operations WHERE batch=? AND status='moved' ORDER BY id LIMIT ?", (batch, limit)).fetchall()
 
     def mark_undone(self, op_id: int) -> None:
         self.db.execute("UPDATE operations SET undone=1 WHERE id=?", (op_id,))
@@ -386,8 +418,17 @@ def execute(candidates: list[Candidate], root: Path, journal: Journal,
 def undo_last(journal: Journal, root: Path, progress=None,
               cancel_event=None) -> tuple[int, list[str]]:
     """Restore the latest batch, supporting cancellation between files."""
+    return _restore(journal, root, journal.last_batch(), progress, cancel_event)
+
+
+def undo_batch(journal: Journal, root: Path, batch: str, progress=None,
+               cancel_event=None) -> tuple[int, list[str]]:
+    """Restore one recorded batch, whether or not it is the latest."""
+    return _restore(journal, root, journal.pending(batch), progress, cancel_event)
+
+
+def _restore(journal: Journal, root: Path, rows, progress, cancel_event) -> tuple[int, list[str]]:
     root = validate_root(root)
-    rows = journal.last_batch()
     restored = 0
     processed = 0
     errors = []
@@ -449,6 +490,7 @@ class App(tk.Tk):
         self.has_scanned = False
         self.undo_available = False
         self.last_result = ""
+        self.history_entries: list[HistoryEntry] = []
         self.local_ai_enabled = tk.BooleanVar(value=False)
         self.include_subfolders = tk.BooleanVar(value=False)
         self.local_model = tk.StringVar(value="qwen2.5:3b")
@@ -515,8 +557,140 @@ class App(tk.Tk):
         intelligence_page = ttk.Frame(self.main_tabs, padding=px(12))
         self.main_tabs.add(intelligence_page, text="Find files")
         self._build_intelligence_panel(intelligence_page)
+        self.organize_page = organize_page
+        self.history_page = ttk.Frame(self.main_tabs, padding=px(12))
+        self.main_tabs.add(self.history_page, text="History")
+        self._build_history_panel(self.history_page)
         self._show_plan()
+        self._load_history()
         self._refresh_controls()
+
+    def _build_history_panel(self, parent):
+        px = self._px
+        footer = ttk.Frame(parent)
+        footer.pack(side="bottom", fill="x", pady=(px(10), 0))
+        self.history_undo_button = ttk.Button(
+            footer, text="Undo this organize", style="Primary.TButton", command=self.undo_selected_history,
+        )
+        self.history_undo_button.pack(side="right")
+        self.history_label = ttk.Label(footer, text="")
+        self.history_label.pack(side="left", fill="x", expand=True)
+
+        def add_tree(columns, height):
+            frame = ttk.Frame(parent)
+            tree = ttk.Treeview(
+                frame, columns=[col for col, *_ in columns], show="headings", selectmode="browse", height=height,
+            )
+            for col, title, width, stretch in columns:
+                tree.heading(col, text=title, anchor="w")
+                tree.column(col, width=px(width), minwidth=px(60), anchor="w", stretch=stretch)
+            scroll = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+            tree.configure(yscrollcommand=scroll.set)
+            scroll.pack(side="right", fill="y")
+            tree.pack(side="left", fill="both", expand=True)
+            return frame, tree
+
+        frame, self.history_tree = add_tree([
+            ("when", "Organized on", 170, False), ("folder", "Folder", 360, True),
+            ("files", "Files", 80, False), ("status", "Status", 180, False),
+        ], 5)
+        frame.pack(fill="x")
+        self.history_files_label = ttk.Label(parent, style="Muted.TLabel")
+        self.history_files_label.pack(anchor="w", pady=(px(12), px(6)))
+        frame, self.history_files_tree = add_tree([
+            ("name", "File", 260, True), ("source", "Moved from", 260, True),
+            ("destination", "Moved to", 130, False), ("status", "Status", 180, False),
+        ], 3)
+        frame.pack(fill="both", expand=True)
+        self.history_tree.bind("<<TreeviewSelect>>", lambda _event: self._show_history_files())
+
+    def _selected_history(self):
+        selected = self.history_tree.selection()
+        return next((e for e in self.history_entries if selected and e.batch == selected[0]), None)
+
+    def _load_history(self):
+        """Reload the list, keeping the selection so an undo updates in place."""
+        previous = self.history_tree.selection()
+        self.history_entries = self.journal.history()
+        self.history_tree.delete(*self.history_tree.get_children())
+        for entry in self.history_entries:
+            if not entry.undone:
+                status = "Organized"
+            elif entry.remaining:
+                status = f"{entry.undone:,} of {entry.total:,} put back"
+            else:
+                status = "Undone"
+            self.history_tree.insert(
+                "", "end", iid=entry.batch,
+                values=(time.strftime("%d %b %Y, %H:%M", time.localtime(entry.created)),
+                        str(entry.root), f"{entry.total:,}", status),
+            )
+        if previous and self.history_tree.exists(previous[0]):
+            self.history_tree.selection_set(previous[0])
+        elif self.history_entries:
+            self.history_tree.selection_set(self.history_entries[0].batch)
+        self._show_history_files()
+
+    def _show_history_files(self):
+        self.history_files_tree.delete(*self.history_files_tree.get_children())
+        entry = self._selected_history()
+        if entry is None:
+            self.history_files_label.config(text="Nothing organized yet. Each organize will be listed here.")
+        else:
+            rows = self.journal.batch_files(entry.batch)
+            note = f" Showing the first {len(rows):,}." if entry.total > len(rows) else ""
+            self.history_files_label.config(
+                text=f"{entry.total:,} {'file' if entry.total == 1 else 'files'} in this organize.{note}",
+            )
+            for source, destination, undone in rows:
+                source, destination = Path(source), Path(destination)
+                folder = source.parent
+                if folder == entry.root:
+                    origin = "Top level"
+                else:
+                    origin = str(folder.relative_to(entry.root)) if folder.is_relative_to(entry.root) else str(folder)
+                if undone:
+                    status = "Put back"
+                elif destination.is_file():
+                    status = "Organized"
+                else:
+                    status = "Moved or deleted since"
+                self.history_files_tree.insert(
+                    "", "end", values=(source.name, origin, destination.parent.name, status),
+                )
+        self._refresh_history_button()
+
+    def _refresh_history_button(self):
+        entry = self._selected_history()
+        remaining = entry.remaining if entry else 0
+        self.history_undo_button.config(
+            state="normal" if remaining and not self._is_busy() else "disabled",
+        )
+        if entry is None:
+            text = ""
+        elif remaining:
+            text = f"{remaining:,} {'file' if remaining == 1 else 'files'} can be put back."
+        else:
+            text = "Every file from this organize is back where it was."
+        self.history_label.config(text=text)
+
+    def undo_selected_history(self):
+        entry = self._selected_history()
+        if self._is_busy() or entry is None or not entry.remaining:
+            return
+        if not entry.root.is_dir():
+            messagebox.showerror("Folder not found", f"{entry.root} is missing. Reconnect or restore it, then try again.")
+            return
+        count = entry.remaining
+        if messagebox.askyesno(
+            "Undo this organize",
+            f"Put {count:,} {'file' if count == 1 else 'files'} in {entry.root.name} back where "
+            f"{'it was' if count == 1 else 'they were'}?\n\n"
+            "Edits made since then are kept, and existing files are never overwritten.",
+        ):
+            # Progress, Cancel and the result all live on the Organize tab.
+            self.main_tabs.select(self.organize_page)
+            self._start_operation("undo", root=entry.root, batch=entry.batch)
 
     def _build_organize_panel(self, parent):
         px = self._px
@@ -795,6 +969,7 @@ class App(tk.Tk):
         self.undo_button.config(state=normal if self.undo_available else "disabled")
         self.rail.set_enabled(not busy)
         self._refresh_organize_button()
+        self._refresh_history_button()
         # One Cancel button, present only while there is something to cancel.
         if self.scan_in_progress or self.operation_in_progress:
             event = self.cancel_event if self.scan_in_progress else self.operation_cancel_event
@@ -1363,8 +1538,9 @@ class App(tk.Tk):
         if messagebox.askyesno("Organize files", message):
             self._start_operation("move", items)
 
-    def _start_operation(self, action, items=None):
-        if self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress or not self.root_dir:
+    def _start_operation(self, action, items=None, root=None, batch=None):
+        root = root or self.root_dir
+        if self._is_busy() or not root:
             return
         self.operation_in_progress = True
         self.operation_cancel_event = threading.Event()
@@ -1376,12 +1552,12 @@ class App(tk.Tk):
         self._refresh_controls()
         threading.Thread(
             target=self._operation_worker,
-            args=(action, self.root_dir, items or [], self.operation_cancel_event),
+            args=(action, root, items or [], self.operation_cancel_event, batch),
             daemon=True,
             name="TandaoFileOperation",
         ).start()
 
-    def _operation_worker(self, action, root, items, cancel_event):
+    def _operation_worker(self, action, root, items, cancel_event, batch=None):
         try:
             # SQLite connections are thread-affine: use a worker-owned connection.
             journal = Journal(DB_PATH)
@@ -1392,6 +1568,10 @@ class App(tk.Tk):
                 if action == "move":
                     count, errors = execute(
                         items, root, journal, progress=report, cancel_event=cancel_event,
+                    )
+                elif batch is not None:
+                    count, errors = undo_batch(
+                        journal, root, batch, progress=report, cancel_event=cancel_event,
                     )
                 else:
                     count, errors = undo_last(
@@ -1450,6 +1630,7 @@ class App(tk.Tk):
                         f"{self.last_result}\n\nLeft where they were:\n{detail}",
                     )
             self._update_undo_available()
+            self._load_history()
 
             # File operations may change paths; discard the metadata snapshot
             # rather than exposing stale search or relationship results.
@@ -1459,6 +1640,9 @@ class App(tk.Tk):
             # Refresh the move preview from disk after any attempted operation.
             if self.root_dir:
                 self.do_scan()
+            else:
+                self.stats_label.config(text=self.last_result)
+                self.last_result = ""
         if progress is not None:
             action, completed, total, name = progress
             self.operation_progress.set(100.0 * completed / total if total else 100.0)

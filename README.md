@@ -15,7 +15,7 @@ A local-first Windows desktop organiser that scans a folder, proposes category-b
 - Inspectable relationship groups with member-file metadata and evidence explanations.
 - Read-only relationship hints and evidence-based folder suggestions.
 - Cooperative cancellation between files; each individual file operation completes atomically.
-- SQLite operation journal and undo of the most recent batch.
+- SQLite operation journal with a **History** tab that lists every organize and can undo any of them.
 - No file deletion, cloud inference, or automatic startup. Optional AI uses a local Ollama service on loopback only.
 
 ## Requirements
@@ -33,7 +33,7 @@ py -3 -m venv .venv
 py tandao_file_agent.py
 ```
 
-Select **Choose folder** and pick a subfolder. The app scans it straight away and shows where each file would go; scanning never moves anything. Select **Organize** to move every listed file, click a category folder to organize only that category, or select individual rows first. The button always states how many files it will move, and asks for confirmation. Duplicates, and files whose name is already used in the destination, never move. Files inside subfolders are left alone unless you turn on **Also move files out of subfolders** under **Options**; leave it off for folders that contain projects or apps. **Undo last organize** restores the most recent recorded batch if the original paths are available.
+Select **Choose folder** and pick a subfolder. The app scans it straight away and shows where each file would go; scanning never moves anything. Select **Organize** to move every listed file, click a category folder to organize only that category, or select individual rows first. The button always states how many files it will move, and asks for confirmation. Duplicates, and files whose name is already used in the destination, never move. Files inside subfolders are left alone unless you turn on **Also move files out of subfolders** under **Options**; leave it off for folders that contain projects or apps. The **History** tab lists every organize with its date, folder and files; select one and choose **Undo this organize** to put back just those files, even if you have organized again since. **Undo last organize** restores the most recent recorded batch if the original paths are available.
 
 ## Optional local semantic classification
 
