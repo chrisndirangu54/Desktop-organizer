@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from pathlib import Path
 
-from tandao_file_agent import Journal, OperationCancelled, ScanCancelled, classify_with_local_ollama, execute, move_no_replace, scan, sha256_file, undo_last, validate_root
+from tandao_file_agent import Journal, OperationCancelled, ScanCancelled, classify_with_local_ollama, execute, move_no_replace, scan, sha256_file, undo_batch, undo_last, validate_root
 
 
 class FileAgentTests(unittest.TestCase):
@@ -285,6 +285,31 @@ class FileAgentTests(unittest.TestCase):
             scan(self.root, progress=report, cancel_event=cancel)
         self.assertEqual(progress[0][0], 1)
         self.assertTrue(progress[0][1].endswith("one.txt") or progress[0][1].endswith("two.txt"))
+
+    def test_any_batch_can_be_undone_and_history_tracks_it(self):
+        for name in ("first.txt", "second.txt"):
+            (self.root / name).write_text(name, encoding="utf-8")
+            plan, _, _ = scan(self.root, recursive=False)
+            self.assertEqual(execute(plan, self.root, self.journal), (1, []))
+        newest, oldest = self.journal.history()
+        self.assertEqual((oldest.root, oldest.total, oldest.remaining), (self.canonical_root, 1, 1))
+        self.assertEqual(undo_batch(self.journal, self.root, oldest.batch), (1, []))
+        self.assertTrue((self.root / "first.txt").exists())
+        self.assertTrue((self.root / "Documents" / "second.txt").exists())
+        self.assertEqual([e.remaining for e in self.journal.history()], [1, 0])
+        self.assertEqual(undo_batch(self.journal, self.root, oldest.batch), (0, []))
+
+    def test_undo_batch_never_overwrites_and_stays_retryable(self):
+        source = self.root / "a.txt"
+        source.write_text("old", encoding="utf-8")
+        plan, _, _ = scan(self.root)
+        execute(plan, self.root, self.journal)
+        source.write_text("new", encoding="utf-8")
+        entry = self.journal.history()[0]
+        restored, errors = undo_batch(self.journal, self.root, entry.batch)
+        self.assertEqual((restored, len(errors)), (0, 1))
+        self.assertEqual(source.read_text(encoding="utf-8"), "new")
+        self.assertEqual(self.journal.history()[0].remaining, 1)
 
     def test_name_conflicts_are_flagged_in_preview(self):
         for name, content in [("Documents/a.txt", "kept"), ("a.txt", "new"),
