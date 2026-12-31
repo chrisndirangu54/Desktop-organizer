@@ -175,7 +175,7 @@ def scan(root: Path, local_ai_model: str | None = None) -> tuple[list[Candidate]
                 dest = dest_dir / name
                 if src.parent == dest_dir:
                     continue
-                candidates.append(Candidate(src, dest, st.st_size, st.st_mtime_ns, getattr(st, "st_ino", 0)))
+                candidates.append(Candidate(src, dest, st.st_size, st.st_mtime_ns, getattr(st, "st_ino", 0), classification_source=classification_source, confidence=confidence))
             except (OSError, PermissionError):
                 continue
     result = [Candidate(c.source, c.destination, c.size, c.mtime_ns, c.inode,
