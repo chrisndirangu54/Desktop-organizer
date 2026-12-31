@@ -1,0 +1,17 @@
+name: Tandao File Intelligence tests
+
+on:
+  push:
+    branches: ["main", "feat/tandao-file-intelligence-v0.1"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run unit tests
+        run: py -3 -m unittest discover -s tests -v
