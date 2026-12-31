@@ -167,6 +167,8 @@ def recommend_folders(records: list[FileMetadata], minimum_files: int = 3) -> li
         ".png": "Images", ".jpg": "Images", ".jpeg": "Images", ".gif": "Images", ".webp": "Images",
         ".mp4": "Video", ".mov": "Video", ".mkv": "Video",
         ".mp3": "Audio", ".wav": "Audio", ".flac": "Audio",
+        ".glb": "3D models", ".stl": "3D models", ".obj": "3D models", ".3mf": "3D models",
+        ".fbx": "3D models", ".blend": "3D models", ".step": "3D models", ".stp": "3D models",
         ".zip": "Archives", ".7z": "Archives", ".tar": "Archives",
         ".py": "Code", ".js": "Code", ".ts": "Code", ".html": "Code", ".css": "Code",
     }

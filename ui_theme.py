@@ -23,6 +23,7 @@ CATEGORY_COLORS = {
     "Spreadsheets": "#4B6B1F",
     "Presentations": "#A8441B",
     "Images": "#7A3E86",
+    "3D models": "#4A4FA3",
     "Video": "#A02C4A",
     "Audio": "#0E6B78",
     "Archives": "#6B5433",
@@ -192,6 +193,7 @@ class FolderRail(tk.Canvas):
         self._cursor = 0
         self._label_font = tkfont.Font(self, family=LABEL_FONT, size=10)
         self._small_font = tkfont.Font(self, family="Bahnschrift SemiCondensed", size=9)
+        self._tiny_font = tkfont.Font(self, family="Bahnschrift Condensed", size=9)
         self._count_font = tkfont.Font(self, family=LABEL_FONT, size=20)
         self.bind("<Configure>", lambda _e: self._draw())
         self.bind("<FocusIn>", lambda _e: self._draw())
@@ -293,9 +295,11 @@ class FolderRail(tk.Canvas):
                 self.create_rectangle(
                     left + 1, top, right, bottom, fill=_mix(color, SHEET, 0.72), width=0,
                 )
-            label_font = self._label_font
-            if label_font.measure(name) > right - left - px(28):
-                label_font = self._small_font
+            room = right - left - px(28)
+            label_font = next(
+                (f for f in (self._label_font, self._small_font) if f.measure(name) <= room),
+                self._tiny_font,
+            )
             tab_right = min(right - px(10), left + px(20) + label_font.measure(name))
             self.create_polygon(
                 left, body_top, left, tab_top, tab_right, tab_top, tab_right + px(8), body_top,

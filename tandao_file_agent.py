@@ -27,6 +27,9 @@ CATEGORIES = {
     "Spreadsheets": {".xls", ".xlsx", ".csv", ".ods"},
     "Presentations": {".ppt", ".pptx", ".odp"},
     "Images": {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".svg"},
+    # .gltf is left out: it stops opening once separated from its .bin and textures.
+    "3D models": {".glb", ".stl", ".obj", ".mtl", ".3mf", ".fbx", ".blend", ".ply", ".3ds", ".dae",
+                  ".usdz", ".step", ".stp", ".iges", ".igs", ".skp", ".f3d", ".sldprt"},
     "Video": {".mp4", ".mov", ".mkv", ".avi", ".webm"},
     "Audio": {".mp3", ".wav", ".flac", ".m4a", ".ogg"},
     "Archives": {".zip", ".7z", ".rar", ".tar", ".gz"},
@@ -48,7 +51,7 @@ class Candidate:
 
     @property
     def movable(self) -> bool:
-        return not self.duplicate and not self.conflict
+        return not self.conflict
 
 def _is_within(path: Path, root: Path) -> bool:
     try:
@@ -249,8 +252,8 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
         # Moves never overwrite, so flag taken names in the preview instead of
         # letting them fail one by one. Windows names are case-insensitive.
         key = str(c.destination).lower()
-        conflict = not duplicate and (key in claimed or os.path.lexists(c.destination))
-        if not duplicate and not conflict:
+        conflict = key in claimed or os.path.lexists(c.destination)
+        if not conflict:
             claimed.add(key)
         result.append(replace(
             c, duplicate=duplicate, fingerprint=fingerprints.get(str(c.source)), conflict=conflict,
@@ -385,8 +388,6 @@ def execute(candidates: list[Candidate], root: Path, journal: Journal,
                 raise ValueError("File changed since preview; rescan required.")
             if c.fingerprint and sha256_file(src, cancel_event=cancel_event) != c.fingerprint:
                 raise ValueError("File content changed since preview; rescan required.")
-            if c.duplicate:
-                raise ValueError("Duplicate candidate requires manual review; not moved.")
             if dst.exists():
                 raise FileExistsError(f"Destination already exists: {dst}")
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -787,14 +788,19 @@ class App(tk.Tk):
 
     def _fill_table(self):
         self.table.delete(*self.table.get_children())
+        copies = {}
+        for item in self.plan:
+            if item.duplicate:
+                copies[item.fingerprint] = copies.get(item.fingerprint, 0) + 1
         for index, item in enumerate(self.plan):
             category = item.destination.parent.name
             if self.rail.selected and category != self.rail.selected:
                 continue
-            if item.duplicate:
-                note = "Duplicate"
-            elif item.conflict:
+            if item.conflict:
                 note = "Name already used there"
+            elif item.duplicate:
+                count = copies[item.fingerprint]
+                note = f"Duplicate, {count:,} identical" if count > 1 else "Duplicate"
             elif item.classification_source == "local AI":
                 note = f"Sorted by local AI ({item.confidence:.0%} sure)"
             else:
@@ -1148,7 +1154,7 @@ class App(tk.Tk):
                 duplicates = sum(item.duplicate for item in self.plan)
                 summary = f"{sum(totals.values()):,} files scanned, {self._format_metadata_size(size)}."
                 if duplicates:
-                    summary += f" {duplicates:,} duplicates stay where they are."
+                    summary += f" {duplicates:,} have identical copies."
                 conflicts = sum(item.conflict for item in self.plan)
                 if conflicts:
                     summary += f" {conflicts:,} stay because the name is already used."
