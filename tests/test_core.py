@@ -1,8 +1,11 @@
 import tempfile
 import unittest
+from unittest.mock import patch
+import io
+import json
 from pathlib import Path
 
-from tandao_file_agent import Journal, execute, move_no_replace, scan, undo_last, validate_root
+from tandao_file_agent import Journal, classify_with_local_ollama, execute, move_no_replace, scan, undo_last, validate_root
 
 
 class FileAgentTests(unittest.TestCase):
@@ -97,6 +100,39 @@ class FileAgentTests(unittest.TestCase):
         self.assertTrue(source.exists())
         self.assertEqual(source.read_text(encoding="utf-8"), "keep me")
         self.assertFalse(destination.exists())
+
+    def test_local_ai_uses_loopback_and_accepts_confident_allowed_category(self):
+        source = self.root / "notes.txt"
+        source.write_text("Quarterly revenue forecast and expense table", encoding="utf-8")
+        body = json.dumps({"response": json.dumps({"category": "Spreadsheets", "confidence": 0.92})}).encode()
+        class FakeResponse(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *args): self.close()
+        with patch("tandao_file_agent.urllib.request.urlopen", return_value=FakeResponse(body)) as open_url:
+            result = classify_with_local_ollama(source, "qwen2.5:3b")
+        self.assertEqual(result, ("Spreadsheets", 0.92))
+        self.assertEqual(open_url.call_args.args[0].full_url, "http://127.0.0.1:11434/api/generate")
+
+    def test_local_ai_rejects_low_confidence_and_invalid_categories(self):
+        source = self.root / "notes.txt"
+        source.write_text("some text", encoding="utf-8")
+        for response in [
+            {"category": "Code", "confidence": 0.4},
+            {"category": "DeleteEverything", "confidence": 0.99},
+        ]:
+            body = json.dumps({"response": json.dumps(response)}).encode()
+            class FakeResponse(io.BytesIO):
+                def __enter__(self): return self
+                def __exit__(self, *args): self.close()
+            with patch("tandao_file_agent.urllib.request.urlopen", return_value=FakeResponse(body)):
+                self.assertIsNone(classify_with_local_ollama(source, "local-model"))
+
+    def test_local_ai_skips_oversized_text(self):
+        source = self.root / "large.txt"
+        source.write_bytes(b"x" * (48 * 1024 + 1))
+        with patch("tandao_file_agent.urllib.request.urlopen") as open_url:
+            self.assertIsNone(classify_with_local_ollama(source, "local-model"))
+        open_url.assert_not_called()
 
     def test_unknown_files_are_not_moved(self):
         source = self.root / "opaque.bin"
