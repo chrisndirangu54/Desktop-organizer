@@ -53,7 +53,7 @@ The executable is written to `dist/TandaoFileIntelligence.exe`. GitHub Actions a
 - Files and destinations are checked to remain inside the selected folder.
 - Symlinks are skipped; the scanner does not follow directory symlinks.
 - The preview records file size, modification time and inode; eligible files up to 128 MiB also receive a SHA-256 content fingerprint that is rechecked before movement, detecting same-size edits even when timestamps are restored.
-- Destination creation uses an atomic no-replace hard-link operation followed by source unlink; collisions cannot silently overwrite an existing file. Filesystems that do not support same-volume hard links fail closed.
+- Destination creation uses an atomic no-replace hard-link operation followed by source unlink; collisions cannot silently overwrite an existing file. Immediately before unlinking, the destination and source are checked against the device/inode captured during preview, rejecting path swaps detected during the move. Filesystems that do not support same-volume hard links fail closed.
 - Moves require same-volume hard-link support. A successful operation is recorded in a local SQLite journal; journal failures trigger a best-effort rollback.
 - Undo refuses to overwrite an occupied original path.
 - Exact duplicate candidates are flagged and never included in bulk approval.
