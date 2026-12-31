@@ -16,6 +16,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from filesystem_safety import PROTECTED_NAMES, ScanCancelled, validate_root
+from metadata_intelligence import collect_metadata, detect_relationships, recommend_folders, search_metadata
 
 APP_NAME = "Tandao File Intelligence"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TandaoFileIntelligence"
@@ -402,17 +403,28 @@ class App(tk.Tk):
         self.journal = Journal()
         self.scan_results = queue.Queue()
         self.operation_results = queue.Queue()
+        self.metadata_results = queue.Queue()
         self.scan_in_progress = False
         self.operation_in_progress = False
+        self.metadata_in_progress = False
+        self.metadata_action: str | None = None
+        self.metadata_records = None
+        self.metadata_relationships = []
+        self.metadata_recommendations = []
+        self.metadata_search_results = []
         self.cancel_event = threading.Event()
         self.operation_cancel_event = threading.Event()
+        self.metadata_cancel_event = threading.Event()
         self.operation_progress = tk.DoubleVar(value=0)
         self.local_ai_enabled = tk.BooleanVar(value=False)
         self.local_model = tk.StringVar(value="qwen2.5:3b")
+        self.metadata_query = tk.StringVar(value="")
+        self.metadata_suffix = tk.StringVar(value="All")
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self._build()
         self.after(150, self._poll_scan)
         self.after(150, self._poll_operation)
+        self.after(150, self._poll_metadata)
 
     def _build(self):
         style = ttk.Style(self)
@@ -459,7 +471,12 @@ class App(tk.Tk):
         )
         self.progress_bar.pack(fill="x", pady=(6, 0))
 
-        pane = ttk.Frame(self, padding=(16, 0, 16, 10))
+        self.main_tabs = ttk.Notebook(self, padding=(16, 0, 16, 10))
+        self.main_tabs.pack(fill="both", expand=True)
+
+        preview_page = ttk.Frame(self.main_tabs)
+        self.main_tabs.add(preview_page, text="Move preview")
+        pane = ttk.Frame(preview_page)
         pane.pack(fill="both", expand=True)
         cols = ("source", "destination", "size", "status")
         self.table = ttk.Treeview(pane, columns=cols, show="headings", selectmode="extended")
@@ -475,6 +492,10 @@ class App(tk.Tk):
         self.table.configure(yscrollcommand=scroll.set)
         self.table.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
+
+        intelligence_page = ttk.Frame(self.main_tabs)
+        self.main_tabs.add(intelligence_page, text="File intelligence")
+        self._build_intelligence_panel(intelligence_page)
 
         actions = ttk.Frame(self, padding=16)
         actions.pack(fill="x")
@@ -498,6 +519,118 @@ class App(tk.Tk):
         ).pack(side="right")
         self._refresh_controls()
 
+    def _build_intelligence_panel(self, parent):
+        toolbar = ttk.Frame(parent, padding=(10, 10, 10, 4))
+        toolbar.pack(fill="x")
+        self.metadata_index_button = ttk.Button(
+            toolbar, text="Build / refresh metadata index", command=self._start_metadata_index,
+        )
+        self.metadata_index_button.pack(side="left")
+        self.metadata_cancel_button = ttk.Button(
+            toolbar, text="Cancel indexing", command=self.cancel_metadata_index, state="disabled",
+        )
+        self.metadata_cancel_button.pack(side="left", padx=(8, 0))
+        self.metadata_status_label = ttk.Label(
+            toolbar, text="Build a metadata index to search filenames and view advisory insights.",
+        )
+        self.metadata_status_label.pack(side="left", padx=12, fill="x", expand=True)
+
+        search_bar = ttk.Frame(parent, padding=(10, 4, 10, 8))
+        search_bar.pack(fill="x")
+        ttk.Label(search_bar, text="Filename / path").pack(side="left")
+        self.metadata_query_entry = ttk.Entry(
+            search_bar, textvariable=self.metadata_query, width=30, state="disabled",
+        )
+        self.metadata_query_entry.pack(side="left", padx=(6, 12))
+        self.metadata_query_entry.bind("<Return>", lambda _event: self._start_metadata_search())
+        ttk.Label(search_bar, text="Extension").pack(side="left")
+        self.metadata_suffix_combo = ttk.Combobox(
+            search_bar, textvariable=self.metadata_suffix, values=("All",),
+            state="disabled", width=12,
+        )
+        self.metadata_suffix_combo.pack(side="left", padx=6)
+        self.metadata_search_button = ttk.Button(
+            search_bar, text="Search", command=self._start_metadata_search, state="disabled",
+        )
+        self.metadata_search_button.pack(side="left", padx=(4, 8))
+        self.metadata_open_button = ttk.Button(
+            search_bar, text="Open containing folder", command=self._open_selected_metadata_folder,
+            state="disabled",
+        )
+        self.metadata_open_button.pack(side="left")
+
+        self.intelligence_tabs = ttk.Notebook(parent)
+        self.intelligence_tabs.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        search_page = ttk.Frame(self.intelligence_tabs)
+        self.search_tab_id = str(search_page)
+        self.intelligence_tabs.add(search_page, text="Search results")
+        self.metadata_search_summary = ttk.Label(search_page, text="No metadata index loaded.")
+        self.metadata_search_summary.pack(anchor="w", padx=8, pady=(8, 4))
+        search_columns = ("name", "extension", "folder", "size", "modified")
+        self.metadata_search_tree = ttk.Treeview(
+            search_page, columns=search_columns, show="headings", selectmode="browse",
+        )
+        for col, title, width in [
+            ("name", "File name", 210), ("extension", "Type", 85),
+            ("folder", "Containing folder", 370), ("size", "Size", 90),
+            ("modified", "Modified", 135),
+        ]:
+            self.metadata_search_tree.heading(col, text=title)
+            self.metadata_search_tree.column(col, width=width, anchor="w")
+        search_scroll = ttk.Scrollbar(search_page, orient="vertical", command=self.metadata_search_tree.yview)
+        self.metadata_search_tree.configure(yscrollcommand=search_scroll.set)
+        self.metadata_search_tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=(0, 8))
+        search_scroll.pack(side="right", fill="y", padx=(0, 8), pady=(0, 8))
+        self.metadata_search_tree.bind("<Double-1>", lambda _event: self._open_selected_metadata_folder())
+
+        relationship_page = ttk.Frame(self.intelligence_tabs)
+        self.relationship_tab_id = str(relationship_page)
+        self.intelligence_tabs.add(relationship_page, text="Relationships")
+        ttk.Label(
+            relationship_page,
+            text="Filename-stem matches are stronger hints; time clusters are weak evidence, not proof of a shared project.",
+        ).pack(anchor="w", padx=8, pady=(8, 4))
+        relation_columns = ("kind", "confidence", "files", "evidence")
+        self.metadata_relationship_tree = ttk.Treeview(
+            relationship_page, columns=relation_columns, show="headings", selectmode="browse",
+        )
+        for col, title, width in [
+            ("kind", "Relationship", 170), ("confidence", "Signal", 80),
+            ("files", "Files", 70), ("evidence", "Explanation", 560),
+        ]:
+            self.metadata_relationship_tree.heading(col, text=title)
+            self.metadata_relationship_tree.column(col, width=width, anchor="w")
+        relation_scroll = ttk.Scrollbar(relationship_page, orient="vertical", command=self.metadata_relationship_tree.yview)
+        self.metadata_relationship_tree.configure(yscrollcommand=relation_scroll.set)
+        self.metadata_relationship_tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=(0, 8))
+        relation_scroll.pack(side="right", fill="y", padx=(0, 8), pady=(0, 8))
+        self.metadata_relationship_tree.bind("<Double-1>", lambda _event: self._open_selected_metadata_folder())
+
+        recommendation_page = ttk.Frame(self.intelligence_tabs)
+        self.recommendation_tab_id = str(recommendation_page)
+        self.intelligence_tabs.add(recommendation_page, text="Folder suggestions")
+        ttk.Label(
+            recommendation_page,
+            text="Suggestions are based on file metadata only. Nothing is created, moved, renamed, or deleted.",
+        ).pack(anchor="w", padx=8, pady=(8, 4))
+        recommendation_columns = ("folder", "category", "files", "reason")
+        self.metadata_recommendation_tree = ttk.Treeview(
+            recommendation_page, columns=recommendation_columns, show="headings", selectmode="browse",
+        )
+        for col, title, width in [
+            ("folder", "Current folder", 380), ("category", "Suggested group", 130),
+            ("files", "Files", 70), ("reason", "Why it was suggested", 300),
+        ]:
+            self.metadata_recommendation_tree.heading(col, text=title)
+            self.metadata_recommendation_tree.column(col, width=width, anchor="w")
+        recommendation_scroll = ttk.Scrollbar(
+            recommendation_page, orient="vertical", command=self.metadata_recommendation_tree.yview,
+        )
+        self.metadata_recommendation_tree.configure(yscrollcommand=recommendation_scroll.set)
+        self.metadata_recommendation_tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=(0, 8))
+        recommendation_scroll.pack(side="right", fill="y", padx=(0, 8), pady=(0, 8))
+        self.metadata_recommendation_tree.bind("<Double-1>", lambda _event: self._open_selected_metadata_folder())
+
     def _refresh_controls(self):
         busy = self.scan_in_progress or self.operation_in_progress
         normal = "disabled" if busy else "normal"
@@ -518,9 +651,20 @@ class App(tk.Tk):
         self.cancel_operation_button.config(
             state="normal" if self.operation_in_progress else "disabled",
         )
+        self.metadata_index_button.config(
+            state="normal" if not busy and self.root_dir else "disabled",
+        )
+        self.metadata_cancel_button.config(
+            state="normal" if self.metadata_in_progress and self.metadata_action == "index" else "disabled",
+        )
+        has_metadata = self.metadata_records is not None
+        self.metadata_query_entry.config(state="normal" if not busy and has_metadata else "disabled")
+        self.metadata_suffix_combo.config(state="readonly" if not busy and has_metadata else "disabled")
+        self.metadata_search_button.config(state="normal" if not busy and has_metadata else "disabled")
+        self.metadata_open_button.config(state="normal" if not busy and has_metadata else "disabled")
 
     def choose(self):
-        if self.scan_in_progress or self.operation_in_progress:
+        if self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress:
             return
         selected = filedialog.askdirectory(title="Choose a folder to organise")
         if selected:
@@ -529,6 +673,17 @@ class App(tk.Tk):
                 self.path_label.config(text=str(self.root_dir))
                 self.plan = []
                 self.table.delete(*self.table.get_children())
+                self.metadata_records = None
+                self.metadata_relationships = []
+                self.metadata_recommendations = []
+                self.metadata_search_results = []
+                self.metadata_query.set("")
+                self.metadata_suffix.set("All")
+                self.metadata_suffix_combo["values"] = ("All",)
+                self.metadata_status_label.config(text="Build a metadata index to search filenames and view advisory insights.")
+                self.metadata_search_summary.config(text="No metadata index loaded.")
+                for tree in (self.metadata_search_tree, self.metadata_relationship_tree, self.metadata_recommendation_tree):
+                    tree.delete(*tree.get_children())
                 self.stats_label.config(text="Folder selected. Scan to build a preview.")
                 self._refresh_controls()
             except Exception as exc:
@@ -538,7 +693,7 @@ class App(tk.Tk):
         if not self.root_dir:
             messagebox.showinfo("Choose folder", "Select a folder first.")
             return
-        if self.scan_in_progress or self.operation_in_progress:
+        if self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress:
             return
         self.scan_in_progress = True
         self.cancel_event = threading.Event()
@@ -625,6 +780,199 @@ class App(tk.Tk):
             self._refresh_controls()
         self.after(150, self._poll_scan)
 
+    def _start_metadata_index(self):
+        if not self.root_dir or self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress:
+            return
+        self.metadata_in_progress = True
+        self.metadata_action = "index"
+        self.metadata_cancel_event = threading.Event()
+        self.metadata_status_label.config(text="Indexing file metadata in the background…")
+        self._refresh_controls()
+        threading.Thread(
+            target=self._metadata_worker,
+            args=("index", self.root_dir, None, None, self.metadata_cancel_event),
+            daemon=True,
+            name="TandaoMetadataIndex",
+        ).start()
+
+    def _start_metadata_search(self):
+        if self.metadata_records is None or self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress:
+            return
+        suffix = self.metadata_suffix.get()
+        if suffix == "All":
+            suffix = None
+        self.metadata_in_progress = True
+        self.metadata_action = "search"
+        self.metadata_cancel_event = threading.Event()
+        query = self.metadata_query.get()
+        self.metadata_status_label.config(text="Searching the local metadata index…")
+        self._refresh_controls()
+        threading.Thread(
+            target=self._metadata_worker,
+            args=("search", self.root_dir, list(self.metadata_records), (query, suffix), self.metadata_cancel_event),
+            daemon=True,
+            name="TandaoMetadataSearch",
+        ).start()
+
+    def cancel_metadata_index(self):
+        if self.metadata_in_progress and self.metadata_action == "index":
+            self.metadata_cancel_event.set()
+            self.metadata_cancel_button.config(state="disabled")
+            self.metadata_status_label.config(text="Cancellation requested; stopping metadata indexing…")
+
+    def _metadata_worker(self, action, root, records, filters, cancel_event):
+        try:
+            if action == "index":
+                records = collect_metadata(
+                    root,
+                    cancel_event=cancel_event,
+                    progress=lambda count, path: self.metadata_results.put(("progress", (count, path))),
+                )
+                if cancel_event.is_set():
+                    raise ScanCancelled()
+                relationships = detect_relationships(records)
+                recommendations = recommend_folders(records)
+                self.metadata_results.put(("indexed", (records, relationships, recommendations)))
+            else:
+                query, suffix = filters
+                matches = search_metadata(records, query, suffix=suffix)
+                self.metadata_results.put(("searched", (matches, query, suffix)))
+        except ScanCancelled:
+            self.metadata_results.put(("cancelled", None))
+        except Exception as exc:
+            self.metadata_results.put(("error", str(exc)))
+
+    def _populate_metadata_insights(self):
+        self.metadata_relationship_tree.delete(*self.metadata_relationship_tree.get_children())
+        for index, relationship in enumerate(self.metadata_relationships):
+            kind = "Shared filename stem" if relationship.kind == "shared-name" else "Near-time cluster (weak)"
+            self.metadata_relationship_tree.insert(
+                "", "end", iid=str(index),
+                values=(kind, f"{relationship.confidence:.0%}", len(relationship.paths), relationship.explanation),
+            )
+        self.metadata_recommendation_tree.delete(*self.metadata_recommendation_tree.get_children())
+        for index, recommendation in enumerate(self.metadata_recommendations):
+            self.metadata_recommendation_tree.insert(
+                "", "end", iid=str(index),
+                values=(str(recommendation.folder), recommendation.category,
+                        recommendation.file_count, recommendation.explanation),
+            )
+
+    @staticmethod
+    def _format_metadata_size(size):
+        value = float(size)
+        for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+            if value < 1024 or unit == "TiB":
+                return f"{value:,.1f} {unit}" if unit != "B" else f"{int(value):,} B"
+            value /= 1024
+        return f"{value:,.1f} TiB"
+
+    def _populate_metadata_search(self, matches):
+        self.metadata_search_results = list(matches)
+        self.metadata_search_tree.delete(*self.metadata_search_tree.get_children())
+        visible = self.metadata_search_results[:500]
+        for index, item in enumerate(visible):
+            modified = time.strftime("%Y-%m-%d %H:%M", time.localtime(item.mtime_ns / 1_000_000_000))
+            self.metadata_search_tree.insert(
+                "", "end", iid=str(index),
+                values=(item.name, item.suffix or "(no extension)", item.parent,
+                        self._format_metadata_size(item.size), modified),
+            )
+        total = len(self.metadata_search_results)
+        self.metadata_search_summary.config(
+            text=f"{total:,} matches • displaying {len(visible):,}" +
+                 (" (first 500; refine the search to narrow results)." if total > 500 else ""),
+        )
+
+    def _poll_metadata(self):
+        while True:
+            try:
+                kind, payload = self.metadata_results.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "progress":
+                count, path = payload
+                self.metadata_status_label.config(
+                    text=f"Indexing metadata… {count:,} files checked • {Path(path).name}",
+                )
+                continue
+
+            self.metadata_in_progress = False
+            action = self.metadata_action
+            self.metadata_action = None
+            if kind == "indexed":
+                records, relationships, recommendations = payload
+                self.metadata_records = records
+                self.metadata_relationships = relationships
+                self.metadata_recommendations = recommendations
+                suffixes = sorted({item.suffix for item in records if item.suffix})
+                self.metadata_suffix_combo["values"] = ("All", *suffixes)
+                if self.metadata_suffix.get() not in self.metadata_suffix_combo["values"]:
+                    self.metadata_suffix.set("All")
+                self._populate_metadata_insights()
+                self.metadata_search_tree.delete(*self.metadata_search_tree.get_children())
+                self.metadata_search_results = []
+                self.metadata_search_summary.config(text="Enter a filename or path, or search all indexed metadata.")
+                self.metadata_status_label.config(
+                    text=(f"Index ready: {len(records):,} files • "
+                          f"{len(relationships):,} relationship hints • "
+                          f"{len(recommendations):,} folder suggestions."),
+                )
+            elif kind == "searched":
+                matches, query, suffix = payload
+                self._populate_metadata_search(matches)
+                criteria = query.strip() or "all filenames and paths"
+                if suffix:
+                    criteria += f" • {suffix}"
+                self.metadata_status_label.config(text=f"Metadata search complete: {len(matches):,} matches for {criteria}.")
+            elif kind == "cancelled":
+                self.metadata_status_label.config(text="Metadata indexing cancelled. No files were changed.")
+            else:
+                self.metadata_status_label.config(text="Metadata task failed.")
+                messagebox.showerror("Metadata task failed", str(payload))
+            self._refresh_controls()
+        self.after(150, self._poll_metadata)
+
+    def _selected_metadata_location(self):
+        if not self.root_dir:
+            raise ValueError("Choose a folder first.")
+        page = str(self.intelligence_tabs.select())
+        selection = None
+        if page == self.search_tab_id:
+            selected = self.metadata_search_tree.selection()
+            if selected:
+                index = int(selected[0])
+                selection = self.metadata_search_results[index].path
+        elif page == self.relationship_tab_id:
+            selected = self.metadata_relationship_tree.selection()
+            if selected:
+                relation = self.metadata_relationships[int(selected[0])]
+                selection = relation.paths[0]
+        elif page == self.recommendation_tab_id:
+            selected = self.metadata_recommendation_tree.selection()
+            if selected:
+                selection = self.metadata_recommendations[int(selected[0])].folder
+        if selection is None:
+            raise ValueError("Select a search result, relationship, or folder suggestion first.")
+        candidate = Path(selection)
+        if candidate.is_symlink():
+            raise ValueError("The selected location is a symbolic link; refusing to open it.")
+        resolved = candidate.resolve(strict=True)
+        folder = resolved if resolved.is_dir() else resolved.parent
+        if not folder.is_dir() or not _is_within(folder, self.root_dir):
+            raise ValueError("The selected folder is no longer inside the indexed root.")
+        return folder
+
+    def _open_selected_metadata_folder(self):
+        try:
+            folder = self._selected_metadata_location()
+            if os.name != "nt":
+                messagebox.showinfo("Windows Explorer", f"Open this folder on Windows:\n{folder}")
+                return
+            os.startfile(str(folder))
+        except Exception as exc:
+            messagebox.showerror("Cannot open folder", str(exc))
+
     def _apply(self, items):
         if self.scan_in_progress or self.operation_in_progress:
             return
@@ -642,7 +990,7 @@ class App(tk.Tk):
         self._start_operation("move", list(items))
 
     def _start_operation(self, action, items=None):
-        if self.scan_in_progress or self.operation_in_progress or not self.root_dir:
+        if self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress or not self.root_dir:
             return
         self.operation_in_progress = True
         self.operation_cancel_event = threading.Event()
@@ -764,7 +1112,7 @@ class App(tk.Tk):
         self._start_operation("undo")
 
     def on_close(self):
-        if self.scan_in_progress or self.operation_in_progress:
+        if self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress:
             messagebox.showwarning(
                 "Operation in progress",
                 "Cancel the active task and wait for it to finish before closing the application.",
