@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# PyInstaller output
+build/
+dist/
+*.spec
+
+# Local editor settings
+.vscode/
