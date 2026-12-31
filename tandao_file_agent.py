@@ -84,9 +84,10 @@ def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
 TEXT_AI_SUFFIXES = {".txt", ".md", ".csv", ".json", ".yml", ".yaml", ".py", ".js", ".ts", ".tsx", ".jsx", ".html", ".css", ".java", ".c", ".cpp", ".go", ".rs"}
 MAX_AI_TEXT_BYTES = 48 * 1024
 AI_CONFIDENCE_THRESHOLD = 0.75
+AI_MAX_FILES_PER_SCAN = 25
 
 
-def classify_with_local_ollama(path: Path, model: str, timeout: float = 12.0):
+def classify_with_local_ollama(path: Path, model: str, timeout: float = 8.0):
     """Classify a small UTF-8 text file using Ollama on loopback only."""
     if not model or len(model) > 120 or any(ord(ch) < 32 for ch in model):
         return None
@@ -98,6 +99,9 @@ def classify_with_local_ollama(path: Path, model: str, timeout: float = 12.0):
             return None
         with path.open("r", encoding="utf-8-sig") as stream:
             content = stream.read(MAX_AI_TEXT_BYTES + 1)
+        after = path.stat(follow_symlinks=False)
+        if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns):
+            return None
         if len(content.encode("utf-8")) > MAX_AI_TEXT_BYTES:
             return None
     except (OSError, UnicodeError):
@@ -138,6 +142,7 @@ def scan(root: Path, local_ai_model: str | None = None) -> tuple[list[Candidate]
     duplicate_paths: set[str] = set()
     totals: dict[str, int] = {}
     bytes_total = 0
+    ai_classified_count = 0
     for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
         base = Path(current)
         dirs[:] = [d for d in dirs if not (base / d).is_symlink() and d.lower() not in PROTECTED_NAMES]
@@ -152,8 +157,9 @@ def scan(root: Path, local_ai_model: str | None = None) -> tuple[list[Candidate]
                 cat = category_for(src)
                 classification_source = "extension"
                 confidence = 1.0
-                if local_ai_model and cat == "Documents":
+                if local_ai_model and ai_classified_count < AI_MAX_FILES_PER_SCAN and src.suffix.lower() in TEXT_AI_SUFFIXES:
                     ai_result = classify_with_local_ollama(src, local_ai_model)
+                    ai_classified_count += 1
                     if ai_result is not None:
                         cat, confidence = ai_result
                         classification_source = "local AI"
