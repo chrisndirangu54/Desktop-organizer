@@ -78,26 +78,33 @@ def validate_root(root: Path) -> Path:
     if os.name == "nt" and root == Path(root.anchor):
         raise ValueError("Choose a subfolder, not a filesystem root.")
     if sys.platform == "darwin":
-        protected_roots = (*MACOS_PROTECTED_ROOTS, *MACOS_ROOT_ONLY, Path.home() / "Library")
+        protected_roots = {
+            path.resolve(strict=False)
+            for path in (*MACOS_PROTECTED_ROOTS, *MACOS_ROOT_ONLY, Path.home() / "Library")
+        }
+        root_only = {path.resolve(strict=False) for path in MACOS_ROOT_ONLY}
+        temp_roots = {path.resolve(strict=False) for path in MACOS_TEMP_ROOTS}
         temp_root = Path(tempfile.gettempdir()).resolve()
         is_user_temp_subfolder = temp_root in root.parents and any(
             temp_root == temp_parent or temp_parent in temp_root.parents
-            for temp_parent in MACOS_TEMP_ROOTS
+            for temp_parent in temp_roots
         )
         if any(
-            root == protected or (protected not in MACOS_ROOT_ONLY and protected in root.parents)
+            root == protected or (protected not in root_only and protected in root.parents)
             for protected in protected_roots
         ) and not is_user_temp_subfolder:
             raise ValueError("This directory is inside a protected macOS location.")
     elif sys.platform.startswith("linux"):
-        protected_roots = (*LINUX_PROTECTED_ROOTS, *LINUX_ROOT_ONLY)
+        protected_roots = {path.resolve(strict=False) for path in (*LINUX_PROTECTED_ROOTS, *LINUX_ROOT_ONLY)}
+        root_only = {path.resolve(strict=False) for path in LINUX_ROOT_ONLY}
+        temp_roots = {path.resolve(strict=False) for path in LINUX_TEMP_ROOTS}
         temp_root = Path(tempfile.gettempdir()).resolve()
         is_user_temp_subfolder = temp_root in root.parents and any(
             temp_root == temp_parent or temp_parent in temp_root.parents
-            for temp_parent in LINUX_TEMP_ROOTS
+            for temp_parent in temp_roots
         )
         if any(
-            root == protected or (protected not in LINUX_ROOT_ONLY and protected in root.parents)
+            root == protected or (protected not in root_only and protected in root.parents)
             for protected in protected_roots
         ) and not is_user_temp_subfolder:
             raise ValueError("This directory is inside a protected Linux location.")

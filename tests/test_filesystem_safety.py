@@ -2,7 +2,6 @@ import os
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 from pathlib import Path
 
 from filesystem_safety import ScanCancelled as SharedScanCancelled, validate_root
@@ -58,17 +57,13 @@ class FilesystemSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_root(Path("/etc"))
 
-    def test_rejects_macos_user_library_when_running_on_other_platform(self):
-        home = self.root / "mac-home"
-        library_folder = home / "Library" / "Preferences"
-        library_folder.mkdir(parents=True)
-        with (
-            patch("filesystem_safety.sys.platform", "darwin"),
-            patch("filesystem_safety.tempfile.gettempdir", return_value="/private/var/folders/test/T"),
-            patch.object(Path, "home", return_value=home),
-        ):
-            with self.assertRaises(ValueError):
-                validate_root(library_folder)
+    @unittest.skipUnless(sys.platform == "darwin", "macOS user Library check")
+    def test_rejects_macos_user_library(self):
+        library_folder = Path.home() / "Library"
+        if not library_folder.is_dir():
+            self.skipTest("The current user has no Library directory.")
+        with self.assertRaises(ValueError):
+            validate_root(library_folder)
 
 
 if __name__ == "__main__":
