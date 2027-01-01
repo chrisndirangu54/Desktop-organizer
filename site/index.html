@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>File organizer for Windows, Mac, and Linux, with undo | Tandao File Intelligence</title>
-<meta name="description" content="Sort a messy Downloads folder into tidy folders and clear out duplicates. Tandao File Intelligence previews every move, never deletes a file, and can undo it all. Free for Windows, macOS, and Linux.">
+<meta name="description" content="Sort a messy Downloads folder into tidy folders and clear out duplicates. Tandao File Intelligence previews every move, never deletes a file, and can undo it all. Optional AI sorting works with local or cloud providers.">
 <link rel="canonical" href="%VITE_SITE_URL%/">
 <meta name="theme-color" content="#07110D">
 <meta name="robots" content="index, follow, max-image-preview:large">
@@ -132,7 +132,7 @@
     <dl>
       <div><dt>delete a file</dt><dd>It only moves files. There is no delete feature anywhere in the app.</dd></div>
       <div><dt>overwrite a file</dt><dd>If the name is taken, the file stays where it is and the list tells you why.</dd></div>
-      <div><dt>upload your files</dt><dd>Everything runs on your PC. The optional AI sorting uses Ollama on the same computer.</dd></div>
+      <div><dt>send files without your say</dt><dd>AI is off by default. If you enable a cloud provider or remote MCP, eligible text is sent to that service for classification. Local Ollama keeps it on your computer.</dd></div>
       <div><dt>empty your subfolders without asking</dt><dd>Projects and existing folders are left alone unless you turn that on.</dd></div>
     </dl>
   </section>
@@ -178,7 +178,7 @@
       <details><summary>Do I need Python or administrator access?</summary><p>No. The Windows installer and Mac DMG bundle the app. The Windows installer is per-user and does not need administrator access. The source ZIP remains available if you prefer to run Python yourself.</p></details>
       <details><summary>Why does Windows warn that the installer is unsigned?</summary><p>The installer is not code-signed. Don’t bypass a browser, antivirus or Windows warning. If it’s blocked, report the exact warning and detection name so the file can be investigated.</p></details>
       <details><summary>Why does macOS warn about the app?</summary><p>The Mac DMGs are not signed or notarized. macOS may not be able to verify the app. Don’t disable Gatekeeper; use the source ZIP or wait for a signed release.</p></details>
-      <details><summary>Does it use AI?</summary><p>Not by default. Files are sorted by type. If you install Ollama, you can let a model on your own PC sort small text files by what they say.</p></details>
+      <details><summary>Can I use AI to sort files by what they contain?</summary><p>Yes. Turn on AI sorting under Options and configure OpenAI, Anthropic, Google Gemini, an OpenAI-compatible endpoint, local Ollama, or an MCP classifier. AI is off by default. Cloud providers and remote MCP servers receive eligible text files up to 48 KiB, at most 25 per scan. API keys stay in your computer's credential manager, and every suggestion remains in the preview until you confirm moves.</p></details>
       <details><summary>Does it work on Mac or Linux?</summary><p>It supports macOS 11 or later on Intel and Apple silicon, 64-bit Windows 10 and 11, and Ubuntu 22.04+ on x86_64 Linux. Other Linux distributions may work if they are compatible with Ubuntu 22.04's system libraries.</p></details>
     </div>
   </section>

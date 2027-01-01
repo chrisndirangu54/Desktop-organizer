@@ -28,8 +28,11 @@ SAFETY
   folder.
 - The application does not delete files. Proposed moves require your review
   and explicit approval.
-- File contents are not uploaded to a cloud service. Optional local AI sends
-  eligible text only to Ollama on this computer.
+- AI is off by default. Local Ollama keeps eligible text on this computer. If
+  you enable a cloud provider or remote MCP classifier, eligible text files up
+  to 48 KiB (at most 25 per scan) are sent to that service. Review all
+  suggestions before approving moves.
+- API keys and remote MCP tokens are stored in the desktop credential manager.
 
 PROJECT
 https://github.com/chrisndirangu54/Desktop-organizer

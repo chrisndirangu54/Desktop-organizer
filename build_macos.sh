@@ -14,6 +14,7 @@ export MACOSX_DEPLOYMENT_TARGET=11.0
 python3 -c "import tkinter, sqlite3"
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip pyinstaller
+.venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m unittest discover -s tests -v
 .venv/bin/python tandao_file_agent.py --smoke-test
 
@@ -37,6 +38,7 @@ iconutil -c icns "$iconset" -o build/TandaoFileIntelligence.icns
   --icon build/TandaoFileIntelligence.icns \
   --osx-bundle-identifier com.tandao.fileintelligence \
   --target-architecture "$MACOS_ARCH" \
+  --collect-all keyring \
   --add-data "assets:assets" \
   tandao_file_agent.py
 

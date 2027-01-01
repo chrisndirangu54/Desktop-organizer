@@ -26,13 +26,17 @@ SAFETY
   and explicit approval.
 - The app stores its operation history at:
   ~/Library/Application Support/TandaoFileIntelligence/history.sqlite3
-- File contents are not uploaded to a cloud service. Optional local AI sends
-  eligible text only to Ollama on this Mac.
+- AI is off by default. Local Ollama keeps eligible text on this Mac. If you
+  enable a cloud provider or remote MCP classifier, eligible text files up to
+  48 KiB (at most 25 per scan) are sent to that service. Review all suggestions
+  before approving moves.
+- API keys and remote MCP tokens are stored in the macOS credential manager.
 
 RUN FROM SOURCE (OPTIONAL)
 Install Python 3.10 or newer with Tkinter, then from the extracted source
-folder run:
+folder install dependencies and run:
 
+   python3 -m pip install -r requirements.txt
    python3 tandao_file_agent.py
 
 Python from python.org includes Tcl/Tk support.

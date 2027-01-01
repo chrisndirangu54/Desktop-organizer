@@ -32,16 +32,19 @@ FIRST RUN (SOURCE ZIP)
    powershell and press Enter).
 5. Run:
 
+   py -3 -m pip install -r requirements.txt
    py -3 tandao_file_agent.py
 
-The app starts locally. It has no third-party runtime dependencies.
+The app starts locally. The source version uses the dependencies listed in
+requirements.txt for credential storage and MCP support.
 
 INSTALL PYTHON
 If Python is not installed, download Python 3.10 or newer from:
 https://www.python.org/downloads/windows/
 
 Use the standard Windows installer and ensure the Python Launcher and
-Tcl/Tk support are selected. The app itself has no pip dependencies.
+Tcl/Tk support are selected. Install source dependencies with
+"py -3 -m pip install -r requirements.txt".
 
 SAFETY NOTES
 - Do not bypass browser or antivirus warnings or disable Microsoft Defender.

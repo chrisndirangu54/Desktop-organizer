@@ -19,11 +19,30 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Mapping
 
+from ai_integrations import (
+    AIIntegrationError,
+    AISettings,
+    classify_with_ai,
+    load_settings,
+    read_secret,
+    remove_secret,
+    save_settings,
+    store_secret,
+)
 from filesystem_safety import ScanCancelled, is_protected_directory_name, validate_root
 from metadata_intelligence import collect_metadata, detect_relationships, recommend_folders, search_metadata, parse_size_mib
 from ui_theme import AMBER, SURFACE, FolderRail, apply_theme, category_icons, enable_high_dpi, load_icons, set_app_icon
 
 APP_NAME = "Tandao File Intelligence"
+AI_PROVIDER_LABELS = {
+    "ollama": "Local Ollama",
+    "openai": "OpenAI",
+    "anthropic": "Anthropic Claude",
+    "gemini": "Google Gemini",
+    "openai_compatible": "OpenAI-compatible API",
+    "mcp": "MCP classifier",
+}
+AI_PROVIDER_KEYS = {label: key for key, label in AI_PROVIDER_LABELS.items()}
 
 
 def app_data_directory(system: str | None = None, home: Path | None = None, environment: Mapping[str, str] | None = None) -> Path:
@@ -43,6 +62,7 @@ def app_data_directory(system: str | None = None, home: Path | None = None, envi
 
 APP_DIR = app_data_directory()
 DB_PATH = APP_DIR / "history.sqlite3"
+AI_SETTINGS_PATH = APP_DIR / "ai-settings.json"
 OTHER = "Other"
 
 
@@ -204,7 +224,15 @@ def classify_with_local_ollama(path: Path, model: str, timeout: float = 8.0):
         return None
 
 
-def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None = None, progress=None, cancel_event=None, recursive: bool = True) -> tuple[list[Candidate], dict[str, int], int]:
+def scan(
+    root: Path,
+    local_ai_model: str | None = None,
+    index_path: Path | None = None,
+    progress=None,
+    cancel_event=None,
+    recursive: bool = True,
+    ai_settings: AISettings | None = None,
+) -> tuple[list[Candidate], dict[str, int], int]:
     """Build a preview, reusing SHA-256 metadata for unchanged files when indexed.
 
     The index stores metadata and digests only, never file contents. Cached
@@ -259,12 +287,21 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
                     cat = category_for(src)
                     classification_source = "extension"
                     confidence = 1.0
-                    if local_ai_model and ai_classified_count < AI_MAX_FILES_PER_SCAN and src.suffix.lower() in TEXT_AI_SUFFIXES:
-                        ai_result = classify_with_local_ollama(src, local_ai_model)
+                    if (
+                        (local_ai_model or ai_settings)
+                        and ai_classified_count < AI_MAX_FILES_PER_SCAN
+                        and src.suffix.lower() in TEXT_AI_SUFFIXES
+                    ):
+                        if ai_settings:
+                            ai_result = classify_with_ai(src, ai_settings, sorted(set(CATEGORIES) - {OTHER}))
+                        else:
+                            ai_result = classify_with_local_ollama(src, local_ai_model)
                         ai_classified_count += 1
                         if ai_result is not None:
                             cat, confidence = ai_result
-                            classification_source = "local AI"
+                            classification_source = (
+                                f"{ai_settings.provider} AI" if ai_settings else "local AI"
+                            )
                     totals[cat] = totals.get(cat, 0) + 1
                     bytes_total += st.st_size
                     if _stays_put(src, st, cat, siblings, base == root):
@@ -601,6 +638,12 @@ class App(tk.Tk):
         self.minsize(min(self._px(880), width), min(self._px(540), height))
         self.root_dir: Path | None = None
         self.plan: list[Candidate] = []
+        self.ai_settings_error = None
+        try:
+            self.ai_settings = load_settings(AI_SETTINGS_PATH)
+        except AIIntegrationError as exc:
+            self.ai_settings = AISettings()
+            self.ai_settings_error = str(exc)
         # The main-thread connection is kept separate from short-lived
         # worker-owned Journal connections; sqlite connections never cross threads.
         self.journal = Journal(DB_PATH)
@@ -624,9 +667,10 @@ class App(tk.Tk):
         self.undo_available = False
         self.last_result = ""
         self.history_entries: list[HistoryEntry] = []
-        self.local_ai_enabled = tk.BooleanVar(value=False)
+        self.ai_enabled = tk.BooleanVar(value=False)
         self.include_subfolders = tk.BooleanVar(value=False)
         self.local_model = tk.StringVar(value="qwen2.5:3b")
+        self.ai_provider = tk.StringVar(value=AI_PROVIDER_LABELS[self.ai_settings.provider])
         self.metadata_query = tk.StringVar(value="")
         self.metadata_suffix = tk.StringVar(value="All")
         self.metadata_min_size_mib = tk.StringVar(value="")
@@ -635,6 +679,8 @@ class App(tk.Tk):
         self.metadata_search_pending = False
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self._build()
+        if self.ai_settings_error:
+            self.after_idle(lambda: messagebox.showerror("AI settings", self.ai_settings_error))
         self.after(150, self._poll_scan)
         self.after(150, self._poll_operation)
         self.after(150, self._poll_metadata)
@@ -672,17 +718,37 @@ class App(tk.Tk):
         )
         self.subfolders_checkbox.pack(side="top", anchor="w", pady=(0, px(8)))
         self.ai_checkbox = ttk.Checkbutton(
-            self.options_bar, text="Sort text files by content with local AI",
-            variable=self.local_ai_enabled,
+            self.options_bar, text="Sort text files by content with AI",
+            variable=self.ai_enabled,
         )
         self.ai_checkbox.pack(side="left")
-        ttk.Label(self.options_bar, text="Ollama model").pack(side="left", padx=(px(16), px(6)))
+        self.ai_provider_combo = ttk.Combobox(
+            self.options_bar,
+            textvariable=self.ai_provider,
+            values=tuple(AI_PROVIDER_KEYS),
+            state="readonly",
+            width=22,
+        )
+        self.ai_provider_combo.pack(side="left", padx=(px(12), px(6)))
+        self.ai_provider_combo.bind("<<ComboboxSelected>>", self._provider_changed)
+        self.ollama_model_label = ttk.Label(self.options_bar, text="Ollama model")
+        self.ollama_model_label.pack(side="left", padx=(px(10), px(6)))
         self.ai_model_entry = ttk.Entry(self.options_bar, textvariable=self.local_model, width=18)
         self.ai_model_entry.pack(side="left")
+        self.ai_settings_button = ttk.Button(
+            self.options_bar, text="AI settings", command=self._open_ai_settings,
+        )
+        self.ai_settings_button.pack(side="left", padx=(px(8), 0))
         ttk.Label(
-            self.options_bar, text="Runs on this PC only. Applies to the next scan.",
+            self.options_bar,
+            text=(
+                "Cloud AI and remote MCP send eligible text to that service; local Ollama stays on this PC. "
+                "Up to 25 files per scan. Review every suggestion."
+            ),
+            wraplength=px(940),
             style="Muted.TLabel",
-        ).pack(side="left", padx=px(12))
+        ).pack(side="bottom", anchor="w", pady=(px(8), 0))
+        self._provider_changed()
 
         self.main_tabs = ttk.Notebook(self)
         self.main_tabs.pack(fill="both", expand=True, padx=px(20), pady=(0, px(14)))
@@ -708,6 +774,182 @@ class App(tk.Tk):
         self._show_plan()
         self._load_history()
         self._refresh_controls()
+
+    def _selected_ai_provider(self):
+        return AI_PROVIDER_KEYS.get(self.ai_provider.get(), "ollama")
+
+    def _provider_changed(self, _event=None):
+        if self._selected_ai_provider() == "ollama":
+            self.ollama_model_label.pack(side="left", padx=(self._px(10), self._px(6)))
+            self.ai_model_entry.pack(side="left")
+        else:
+            self.ollama_model_label.pack_forget()
+            self.ai_model_entry.pack_forget()
+
+    def _open_ai_settings(self):
+        window = tk.Toplevel(self)
+        window.title("AI settings")
+        window.transient(self)
+        window.geometry(f"{self._px(620)}x{self._px(470)}")
+        window.minsize(self._px(560), self._px(420))
+        px = self._px
+
+        intro = ttk.Label(
+            window,
+            text=(
+                "AI can read eligible text files (up to 48 KiB each, at most 25 per scan). "
+                "Cloud providers and remote MCP servers receive that text; usage may cost money. "
+                "Suggestions stay in the preview until you confirm file moves."
+            ),
+            wraplength=px(570),
+            style="Muted.TLabel",
+        )
+        intro.pack(fill="x", padx=px(18), pady=(px(14), px(8)))
+
+        tabs = ttk.Notebook(window)
+        tabs.pack(fill="both", expand=True, padx=px(18), pady=(0, px(10)))
+        key_entries = {}
+        key_removals = {}
+        model_entries = {}
+
+        def add_provider_tab(provider, title):
+            page = ttk.Frame(tabs, padding=px(16))
+            tabs.add(page, text=title)
+            ttk.Label(page, text="Model").grid(row=0, column=0, sticky="w", pady=(0, px(4)))
+            model = tk.StringVar(value=self.ai_settings.models[provider])
+            ttk.Entry(page, textvariable=model, width=54).grid(
+                row=1, column=0, columnspan=2, sticky="ew", pady=(0, px(12)),
+            )
+            model_entries[provider] = model
+            row = 2
+            if provider == "openai_compatible":
+                ttk.Label(page, text="Chat completions endpoint (HTTPS)").grid(
+                    row=row, column=0, sticky="w", pady=(0, px(4)),
+                )
+                compatible_url = tk.StringVar(value=self.ai_settings.compatible_url)
+                ttk.Entry(page, textvariable=compatible_url, width=54).grid(
+                    row=row + 1, column=0, columnspan=2, sticky="ew", pady=(0, px(12)),
+                )
+                model_entries["compatible_url"] = compatible_url
+                row += 2
+            ttk.Label(page, text="API key").grid(row=row, column=0, sticky="w", pady=(0, px(4)))
+            secret = tk.StringVar()
+            ttk.Entry(page, textvariable=secret, show="*", width=43).grid(
+                row=row + 1, column=0, sticky="ew", pady=(0, px(6)),
+            )
+            key_entries[provider] = secret
+            clear = tk.BooleanVar(value=False)
+            key_removals[provider] = clear
+            ttk.Checkbutton(page, text="Remove saved key", variable=clear).grid(
+                row=row + 1, column=1, sticky="w", padx=(px(8), 0),
+            )
+            try:
+                status = "A key is saved in your OS credential manager." if read_secret(provider) else "No saved key."
+            except SecretStoreError:
+                status = "OS credential manager unavailable; keys cannot be saved securely."
+            ttk.Label(page, text=status, style="Muted.TLabel").grid(
+                row=row + 2, column=0, columnspan=2, sticky="w",
+            )
+            ttk.Label(
+                page, text="Leave the field blank to keep the saved key. Saved keys are never shown.",
+                style="Muted.TLabel",
+            ).grid(row=row + 3, column=0, columnspan=2, sticky="w", pady=(px(8), 0))
+            page.columnconfigure(0, weight=1)
+
+        add_provider_tab("openai", "OpenAI")
+        add_provider_tab("anthropic", "Anthropic")
+        add_provider_tab("gemini", "Gemini")
+        add_provider_tab("openai_compatible", "Compatible API")
+
+        mcp_page = ttk.Frame(tabs, padding=px(16))
+        tabs.add(mcp_page, text="MCP")
+        transport = tk.StringVar(value=self.ai_settings.mcp_transport)
+        ttk.Label(mcp_page, text="Connection").grid(row=0, column=0, sticky="w", pady=(0, px(4)))
+        ttk.Combobox(
+            mcp_page, textvariable=transport,
+            values=("stdio", "streamable_http"), state="readonly", width=24,
+        ).grid(row=1, column=0, sticky="w", pady=(0, px(8)))
+        mcp_url = tk.StringVar(value=self.ai_settings.mcp_url)
+        ttk.Label(mcp_page, text="Remote MCP URL (Streamable HTTP, HTTPS)").grid(
+            row=2, column=0, sticky="w", pady=(0, px(4)),
+        )
+        ttk.Entry(mcp_page, textvariable=mcp_url).grid(row=3, column=0, sticky="ew", pady=(0, px(8)))
+        mcp_command = tk.StringVar(value=self.ai_settings.mcp_command)
+        ttk.Label(mcp_page, text="Local stdio server command").grid(row=4, column=0, sticky="w", pady=(0, px(4)))
+        ttk.Entry(mcp_page, textvariable=mcp_command).grid(row=5, column=0, sticky="ew", pady=(0, px(8)))
+        mcp_args = tk.StringVar(value=json.dumps(list(self.ai_settings.mcp_args)))
+        ttk.Label(mcp_page, text="Command arguments (JSON list of strings)").grid(
+            row=6, column=0, sticky="w", pady=(0, px(4)),
+        )
+        ttk.Entry(mcp_page, textvariable=mcp_args).grid(row=7, column=0, sticky="ew", pady=(0, px(8)))
+        mcp_tool = tk.StringVar(value=self.ai_settings.mcp_tool)
+        ttk.Label(mcp_page, text="Classifier tool name").grid(row=8, column=0, sticky="w", pady=(0, px(4)))
+        ttk.Entry(mcp_page, textvariable=mcp_tool).grid(row=9, column=0, sticky="ew", pady=(0, px(8)))
+        mcp_token = tk.StringVar()
+        ttk.Label(mcp_page, text="Remote bearer token (optional)").grid(
+            row=10, column=0, sticky="w", pady=(0, px(4)),
+        )
+        ttk.Entry(mcp_page, textvariable=mcp_token, show="*").grid(row=11, column=0, sticky="ew")
+        clear_mcp_token = tk.BooleanVar(value=False)
+        key_removals["mcp_bearer_token"] = clear_mcp_token
+        ttk.Checkbutton(mcp_page, text="Remove saved token", variable=clear_mcp_token).grid(
+            row=11, column=1, sticky="w", padx=(px(8), 0),
+        )
+        try:
+            mcp_token_status = "A token is saved in your OS credential manager." if read_secret("mcp_bearer_token") else "No token saved."
+        except SecretStoreError:
+            mcp_token_status = "OS credential manager unavailable; tokens cannot be saved securely."
+        ttk.Label(mcp_page, text=mcp_token_status, style="Muted.TLabel").grid(
+            row=12, column=0, columnspan=2, sticky="w", pady=(px(4), 0),
+        )
+        ttk.Label(
+            mcp_page,
+            text=(
+                "MCP receives the selected file text. Only a tool named above is called; "
+                "MCP cannot move or delete files. A stdio command launches a local program."
+            ),
+            wraplength=px(540),
+            style="Muted.TLabel",
+        ).grid(row=13, column=0, columnspan=2, sticky="w", pady=(px(8), 0))
+        mcp_page.columnconfigure(0, weight=1)
+
+        footer = ttk.Frame(window, padding=(px(18), 0, px(18), px(14)))
+        footer.pack(fill="x")
+
+        def save():
+            try:
+                args = json.loads(mcp_args.get())
+                settings = AISettings.from_dict({
+                    "provider": self._selected_ai_provider(),
+                    "models": {name: variable.get() for name, variable in model_entries.items() if name in AISettings().models},
+                    "compatible_url": model_entries["compatible_url"].get(),
+                    "mcp_transport": transport.get(),
+                    "mcp_url": mcp_url.get(),
+                    "mcp_command": mcp_command.get(),
+                    "mcp_args": args,
+                    "mcp_tool": mcp_tool.get(),
+                })
+                for name, variable in key_entries.items():
+                    if key_removals[name].get():
+                        remove_secret(name)
+                    elif variable.get():
+                        store_secret(name, variable.get())
+                if clear_mcp_token.get():
+                    remove_secret("mcp_bearer_token")
+                elif mcp_token.get():
+                    store_secret("mcp_bearer_token", mcp_token.get())
+                save_settings(AI_SETTINGS_PATH, settings)
+            except (ValueError, OSError, AIIntegrationError, SecretStoreError) as exc:
+                messagebox.showerror("Could not save AI settings", str(exc), parent=window)
+                return
+            self.ai_settings = settings
+            self.ai_provider.set(AI_PROVIDER_LABELS[settings.provider])
+            self._provider_changed()
+            window.destroy()
+
+        ttk.Button(footer, text="Cancel", command=window.destroy).pack(side="right")
+        ttk.Button(footer, text="Save settings", command=save).pack(side="right", padx=(0, px(8)))
+        window.grab_set()
 
     def _set_button_icon(self, button, name):
         primary = str(button.cget("style")) == "Primary.TButton"
@@ -957,8 +1199,8 @@ class App(tk.Tk):
                 note = "Name already used there"
             elif item.duplicate:
                 note = "Has copies"
-            elif item.classification_source == "local AI":
-                note = f"Sorted by local AI ({item.confidence:.0%} sure)"
+            elif item.classification_source.endswith("AI"):
+                note = f"Sorted by {item.classification_source} ({item.confidence:.0%} sure)"
             else:
                 note = ""
             self.table.insert(
@@ -1137,8 +1379,10 @@ class App(tk.Tk):
         self.empty_button.config(state=normal)
         self.scan_button.config(state=normal if self.root_dir else "disabled")
         self.ai_checkbox.config(state=normal)
+        self.ai_provider_combo.config(state="readonly" if not busy else "disabled")
+        self.ai_settings_button.config(state=normal if not busy else "disabled")
         self.subfolders_checkbox.config(state=normal)
-        self.ai_model_entry.config(state=normal)
+        self.ai_model_entry.config(state=normal if not busy else "disabled")
         self.undo_button.config(state=normal if self.undo_available else "disabled")
         self.rail.set_enabled(not busy)
         self._refresh_organize_button()
@@ -1264,10 +1508,16 @@ class App(tk.Tk):
         self.progress_bar.start(12)
         self.configure(cursor="watch")
         self._refresh_controls()
-        model = self.local_model.get().strip() if self.local_ai_enabled.get() else None
+        provider = self._selected_ai_provider()
+        model = self.local_model.get().strip() if self.ai_enabled.get() and provider == "ollama" else None
+        ai_settings = (
+            AISettings.from_dict({**self.ai_settings.to_dict(), "provider": provider})
+            if self.ai_enabled.get() and provider != "ollama"
+            else None
+        )
         threading.Thread(
             target=self._scan_worker,
-            args=(self.root_dir, model, self.cancel_event, self.include_subfolders.get()),
+            args=(self.root_dir, model, self.cancel_event, self.include_subfolders.get(), ai_settings),
             daemon=True,
             name="TandaoScan",
         ).start()
@@ -1281,7 +1531,7 @@ class App(tk.Tk):
             self.stats_label.config(text="Stopping after the current file…")
         self._refresh_controls()
 
-    def _scan_worker(self, root, local_ai_model=None, cancel_event=None, recursive=False):
+    def _scan_worker(self, root, local_ai_model=None, cancel_event=None, recursive=False, ai_settings=None):
         try:
             result = scan(
                 root,
@@ -1290,6 +1540,7 @@ class App(tk.Tk):
                 progress=lambda count, path: self.scan_results.put(("progress", (count, path))),
                 cancel_event=cancel_event,
                 recursive=recursive,
+                ai_settings=ai_settings,
             )
             self.scan_results.put(("ok", result))
         except ScanCancelled:

@@ -16,7 +16,9 @@ A local-first Windows, macOS, and Linux desktop organiser that scans a folder, p
 - Read-only relationship hints and evidence-based folder suggestions.
 - Cooperative cancellation between files; each individual file operation completes atomically.
 - SQLite operation journal with a **History** tab that lists every organize and duplicate removal and can undo any of them.
-- No file deletion, cloud inference, or automatic startup. Optional AI uses a local Ollama service on loopback only.
+- Optional AI classification with local Ollama, OpenAI, Anthropic, Google Gemini, OpenAI-compatible endpoints, or a configured MCP classifier.
+- API keys and remote MCP tokens are stored in the operating-system credential manager, not in the settings file.
+- No file deletion or automatic startup. AI is off by default, and all AI suggestions remain in the preview until the user confirms file moves.
 
 ## Requirements
 
@@ -25,13 +27,18 @@ A local-first Windows, macOS, and Linux desktop organiser that scans a folder, p
 - macOS: Python 3.10 or newer with Tkinter.
 - Linux: Python 3.10 or newer with Tkinter and a graphical desktop session.
 
-There are no third-party runtime dependencies.
+Install the Python dependencies for secure credential storage and MCP support:
+
+```powershell
+py -3 -m pip install -r requirements.txt
+```
 
 ## Run from source
 
 ```powershell
 py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
+py -3 -m pip install -r requirements.txt
 py tandao_file_agent.py
 ```
 
@@ -40,6 +47,7 @@ On macOS, install Python 3.10 or newer with Tkinter, then run:
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
+python3 -m pip install -r requirements.txt
 python3 tandao_file_agent.py
 ```
 
@@ -47,16 +55,20 @@ Select **Choose folder** and pick a subfolder. The app scans it straight away an
 
 ## Optional local semantic classification
 
-The **Sort text files by content with local AI** control, under **Options**, is off by default. To enable it:
+The **Sort text files by content with AI** control, under **Options**, is off by default. Select a provider and open **AI settings** to configure it:
 
-1. Install [Ollama](https://ollama.com/) on the same computer.
-2. In a terminal, download a local model, for example: `ollama pull qwen2.5:3b`.
-3. Keep Ollama running, enable the local-AI checkbox, and enter the installed model tag.
-4. Scan and inspect the proposed destinations and confidence labels before approving any move.
+1. Choose Local Ollama, OpenAI, Anthropic Claude, Google Gemini, an OpenAI-compatible endpoint, or an MCP classifier.
+2. Enter API keys and MCP bearer tokens in **AI settings**. Keys are saved in the operating-system credential manager; they are never written to the JSON settings file.
+3. Configure model names, a compatible endpoint, or an MCP server. Local MCP servers use a command and JSON argument list; remote MCP servers use Streamable HTTP over HTTPS (HTTP is allowed only for loopback).
+4. Enable AI sorting and scan. Review every proposed destination and confidence label before approving any move.
 
-When enabled, only eligible UTF-8 text files up to 48 KiB are considered, with a maximum of 25 model requests per scan and an 8-second request timeout, and up to 25 eligible text files per scan are sent to the local model. Requests are hard-coded to `127.0.0.1:11434`; the application offers no remote-host setting. Model output must be valid JSON, name an existing category, and report confidence of at least 0.75. Otherwise the deterministic extension-based classification is retained. Binary documents, PDFs, images, and files above the size limit are not sent to the model. The feature is optional and can be disabled at any time.
+Only eligible UTF-8 text files up to 48 KiB are considered, with at most 25 AI requests per scan. Local Ollama requests go only to `127.0.0.1:11434`. When a cloud provider or remote MCP server is selected, the filename and text of each eligible file are sent to that service; provider usage may incur charges. The feature is opt-in. Binary documents, PDFs, images, and files above the size limit are not sent. Network failures stop the scan and are reported; no files are moved.
 
-Local model inference is not a security boundary: file content is treated as untrusted prompt data, and model classifications can be wrong. Review every proposed destination. The application does not upload file contents to a cloud service.
+An MCP server must expose the configured classifier tool (default `classify_file`) with `file_name`, `content`, and `categories` arguments, and return JSON containing `category` and `confidence`. The application calls only that tool and uses its result only as a classification suggestion. MCP servers cannot organize, move, or delete files; all file operations remain under the app's preview, confirmation, and undo controls. Only run local MCP commands and connect to remote servers you trust.
+
+Model inference is not a security boundary: file content is treated as untrusted prompt data, and AI classifications can be wrong. Review every proposed destination.
+
+For local Ollama, install Ollama, run `ollama pull qwen2.5:3b`, then choose **Local Ollama** and enter that model tag. Local inference needs no provider key.
 
 ## Run tests
 
@@ -146,7 +158,7 @@ The operation journal is stored at:
 - macOS: `~/Library/Application Support/TandaoFileIntelligence/history.sqlite3`
 - Linux: `$XDG_DATA_HOME/TandaoFileIntelligence/history.sqlite3`, or `~/.local/share/TandaoFileIntelligence/history.sqlite3` when XDG_DATA_HOME is unset.
 
-File contents are not uploaded to a cloud service. The app has no remote inference endpoint; when optional Ollama classification is enabled, eligible file text is sent only to the loopback Ollama service on this computer.
+Without AI enabled, file contents are not sent to an inference service. When local Ollama is selected, eligible text stays on this computer. When a cloud provider or remote MCP is selected, eligible file text is sent to that configured service for classification. API keys remain in the operating-system credential manager.
 
 ## Website
 
