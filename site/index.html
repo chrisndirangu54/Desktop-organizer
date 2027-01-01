@@ -32,8 +32,8 @@
   "description": "A local-first Windows file organizer that sorts loose files into folders by type, previews every move and can undo any organize.",
   "url": "%VITE_SITE_URL%/",
   "image": "%VITE_SITE_URL%/og.jpg",
-  "downloadUrl": "https://github.com/chrisndirangu54/Desktop-organizer/archive/refs/heads/main.zip",
-  "softwareRequirements": "Python 3.10 or newer with Tkinter",
+  "downloadUrl": "https://github.com/chrisndirangu54/Desktop-organizer/releases/latest/download/TandaoFileIntelligence-Setup.exe",
+  "softwareRequirements": "Windows 10 or Windows 11 (64-bit)",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
 }
 </script>
@@ -140,16 +140,14 @@
   <section class="download" id="download">
     <div>
       <h2 class="words">Get Tandao File Intelligence</h2>
-      <p>Free for Windows 10 and 11. It runs on Python, so you’ll need <a href="https://www.python.org/downloads/windows/" rel="noopener">Python 3.10 or newer</a> first.</p>
-      <a class="button light" href="https://github.com/chrisndirangu54/Desktop-organizer/archive/refs/heads/main.zip">{{icon:download}} Download ZIP</a>
-      <p class="source"><a href="https://github.com/chrisndirangu54/Desktop-organizer" rel="noopener">Read the source on GitHub</a></p>
+      <p>Free for Windows 10 and 11 (64-bit). No Python installation or administrator access needed.</p>
+      <a class="button light" href="https://github.com/chrisndirangu54/Desktop-organizer/releases/latest/download/TandaoFileIntelligence-Setup.exe">{{icon:download}} Download Windows installer</a>
+      <p class="source">The installer is not code-signed. Don’t bypass browser, antivirus or Windows security warnings. <a href="https://github.com/chrisndirangu54/Desktop-organizer/archive/refs/heads/main.zip" rel="noopener">Download the source ZIP</a> or <a href="https://github.com/chrisndirangu54/Desktop-organizer/releases" rel="noopener">view all releases</a>.</p>
     </div>
     <ol>
-      <li><h3>Extract the ZIP</h3><p>Right-click it in File Explorer and choose Extract All.</p></li>
-      <li><h3>Open the folder in PowerShell</h3><p>Click the address bar, type <kbd>powershell</kbd> and press Enter.</p></li>
-      <li><h3>Start the app</h3>
-        <div class="command"><code id="command">py -3 tandao_file_agent.py</code><button type="button" id="copy">Copy</button></div>
-      </li>
+      <li><h3>Download the setup file</h3><p>Save TandaoFileIntelligence-Setup.exe from the latest release.</p></li>
+      <li><h3>Install for your account</h3><p>Run setup and follow the prompts. It installs in your user profile; no administrator access is required.</p></li>
+      <li><h3>Open the app</h3><p>Launch Tandao File Intelligence from the Start menu. Python is included.</p></li>
     </ol>
   </section>
 
@@ -158,9 +156,10 @@
     <div>
       <details><summary>Can I put my files back after organizing?</summary><p>Yes. Open the History tab, select any organize or duplicate removal and choose “Put files back”. Edits you’ve made since then are kept.</p></details>
       <details><summary>Is it safe to use on my Downloads folder?</summary><p>Yes, that’s what it’s for. Only loose files are moved, and files in subfolders stay where they are. Windows system folders and whole drives can’t be chosen.</p></details>
-      <details><summary>Why isn’t there an installer?</summary><p>The app is shared as source code, so you can read exactly what it does before running it. That’s also why it needs Python.</p></details>
+      <details><summary>Do I need Python or administrator access?</summary><p>No. The installer includes the app and installs it for your Windows account without administrator access. The source ZIP remains available if you prefer to run the Python source yourself.</p></details>
+      <details><summary>Why does Windows warn that the installer is unsigned?</summary><p>The installer is not code-signed. Don’t bypass a browser, antivirus or Windows warning. If it’s blocked, report the exact warning and detection name so the file can be investigated.</p></details>
       <details><summary>Does it use AI?</summary><p>Not by default. Files are sorted by type. If you install Ollama, you can let a model on your own PC sort small text files by what they say.</p></details>
-      <details><summary>Does it work on Mac or Linux?</summary><p>It’s built and tested for Windows 10 and 11 only.</p></details>
+      <details><summary>Does it work on Mac or Linux?</summary><p>It’s built and tested for 64-bit Windows 10 and 11 only.</p></details>
     </div>
   </section>
 </main>

@@ -54,30 +54,29 @@ Local model inference is not a security boundary: file content is treated as unt
 py -3 -m unittest discover -s tests -v
 ```
 
-## Download and run on Windows
+## Install on Windows
 
-Use GitHub's **Code → Download ZIP** for the `main` branch, or download the branch source archive directly:
+Download the latest Windows installer from [GitHub Releases](https://github.com/chrisndirangu54/Desktop-organizer/releases/latest):
 
-[Download Tandao File Intelligence source ZIP](https://github.com/chrisndirangu54/Desktop-organizer/archive/refs/heads/main.zip)
+[Download TandaoFileIntelligence-Setup.exe](https://github.com/chrisndirangu54/Desktop-organizer/releases/latest/download/TandaoFileIntelligence-Setup.exe)
 
-This is GitHub's repository source archive, not a GitHub Actions artifact and not a bundled executable. Extract the ZIP, open the extracted project folder in PowerShell, then run:
+Run the setup file and follow the prompts. It installs for your Windows account, creates a Start menu shortcut, and does not require Python or administrator access. A desktop shortcut is optional.
+
+The installer is not digitally signed. Do not bypass browser, antivirus, or Windows security warnings; report the exact warning and detection name for investigation.
+
+### Run from source instead
+
+You can still use GitHub's **Code → Download ZIP** or [download the `main` branch source archive](https://github.com/chrisndirangu54/Desktop-organizer/archive/refs/heads/main.zip). Extract it, open the extracted project folder in PowerShell, and run `py -3 tandao_file_agent.py`. This requires Python 3.10 or newer with Tkinter.
+
+## Build the Windows installer
+
+Install Python 3.10 or newer and [Inno Setup 6](https://jrsoftware.org/isinfo.php), then run from the repository root:
 
 ```powershell
-py -3 tandao_file_agent.py
+.\build_installer.ps1 -Version 0.1.0
 ```
 
-Python 3.10 or newer with Tkinter is required. The app has no third-party runtime dependencies. If the `py` launcher is unavailable, install Python from [python.org](https://www.python.org/downloads/windows/) with Tcl/Tk support. Do not bypass a browser or antivirus warning; report the exact detection name for investigation.
-
-## Optional local executable build
-
-For developer testing only, install PyInstaller and build locally:
-
-```powershell
-py -m pip install pyinstaller
-py -m PyInstaller --noconfirm --clean --onedir --windowed --icon assets\icon.ico --add-data "assets;assets" --name TandaoFileIntelligence tandao_file_agent.py
-```
-
-The application bundle is written to `dist/TandaoFileIntelligence/`. Unsigned third-party executables may receive antivirus or SmartScreen warnings. Do not disable security controls to bypass a detection. The project does not distribute a compiled executable.
+The script runs the test suite, creates a bundled executable, and writes `dist\TandaoFileIntelligence-Setup.exe`. Pushing a version tag such as `v0.1.0` runs the Windows release workflow and publishes the installer to GitHub Releases.
  
 ## Safety model and limitations
 

@@ -111,17 +111,3 @@ function scheduleScene() {
 if (!navigator.connection?.saveData) {
   if (document.readyState === 'complete') scheduleScene(); else addEventListener('load', scheduleScene, { once: true });
 }
-
-const copy = document.getElementById('copy');
-let reset;
-copy.addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText(document.getElementById('command').textContent);
-    copy.textContent = 'Copied';
-  } catch {
-    getSelection().selectAllChildren(document.getElementById('command'));
-    copy.textContent = 'Selected';
-  }
-  clearTimeout(reset);
-  reset = setTimeout(() => { copy.textContent = 'Copy'; }, 2000);
-});
