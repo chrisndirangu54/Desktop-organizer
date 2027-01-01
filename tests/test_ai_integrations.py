@@ -218,7 +218,8 @@ app.run(transport="streamable-http")
                 "mcp_url": f"http://127.0.0.1:{port}/mcp",
                 "mcp_tool": "classify_file",
             })
-            result = classify_with_mcp(self.source, settings, timeout=30, categories=["Documents"])
+            with patch("ai_integrations.read_secret", return_value=None):
+                result = classify_with_mcp(self.source, settings, timeout=30, categories=["Documents"])
             self.assertEqual(result, ("Documents", 0.95))
         finally:
             process.terminate()
