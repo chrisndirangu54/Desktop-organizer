@@ -9,6 +9,23 @@ const target = () => {
   return range > 0 ? Math.min(Math.max((scrollY - story.offsetTop) / range, 0), 1) : 0;
 };
 
+// Split headings into words so each can rise on its own. Spaces stay as text, so it still reads and copies normally.
+if (!reducedMotion) {
+  for (const heading of document.querySelectorAll('.beat h2, .words')) {
+    const words = heading.textContent.trim().split(/\s+/);
+    heading.replaceChildren(...words.flatMap((word, i) => {
+      const span = Object.assign(document.createElement('span'), { className: 'word', textContent: word });
+      span.style.setProperty('--i', i);
+      return i ? [' ', span] : [span];
+    }));
+  }
+  const seen = new IntersectionObserver((entries) => entries.forEach(({ isIntersecting, target: el }) => {
+    if (isIntersecting) { el.classList.add('seen'); seen.unobserve(el); }
+  }), { rootMargin: '0px 0px -12% 0px' });
+  document.querySelectorAll('.words, .rail, .promises dl').forEach((el) => { el.classList.add('wait'); seen.observe(el); });
+}
+
+const counter = document.getElementById('sorted'), tally = counter.closest('.tally');
 let shown = beats[0];
 function showBeat(p) {
   const current = beats.find((b) => p >= b.from && p < b.to) ?? null;
@@ -27,7 +44,16 @@ if (!reducedMotion) {
 async function start() {
   const { createStage, isStill } = await import('./scene.js');
   const stage = await createStage(canvas, { reducedMotion });
-  let visible = true, frame = 0, last = 0, p = target(), drawn = -1, slow = 0;
+  let visible = true, frame = 0, last = 0, p = target(), drawn = -1, slow = 0, tick = 0, sorted = -1;
+  const aim = { x: 0, y: 0 }, layers = [...document.querySelectorAll('.aurora')];
+  if (!reducedMotion && matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    addEventListener('pointermove', (e) => { aim.x = e.clientX / innerWidth * 2 - 1; aim.y = e.clientY / innerHeight * 2 - 1; }, { passive: true });
+  }
+  const show = (time) => {
+    const count = stage.render(p, time);
+    if (count !== sorted) { sorted = count; counter.textContent = count; }
+    tally.classList.toggle('on', p > 0.44 && p < 0.83);
+  };
 
   const draw = (now) => {
     const elapsed = now - last;
@@ -35,8 +61,12 @@ async function start() {
     // Ease towards the scroll position so wheel steps feel continuous.
     p += (target() - p) * (1 - Math.exp(-Math.min(elapsed / 1000, 0.1) * 9));
     if (Math.abs(target() - p) < 0.0002) p = target();
-    if (p !== drawn || !isStill(p)) {
-      stage.render(p, now / 1000);
+    // Parallax: the scene leans towards the pointer while the light behind slides the other way.
+    const follow = 1 - Math.exp(-Math.min(elapsed / 1000, 0.1) * 5), { pointer } = stage;
+    pointer.x += (aim.x - pointer.x) * follow; pointer.y += (aim.y - pointer.y) * follow;
+    layers.forEach((el, i) => { el.style.transform = `translate3d(${-pointer.x * (14 + i * 22)}px, ${-pointer.y * (8 + i * 14) - p * (60 + i * 110)}px, 0)`; });
+    if (p !== drawn || !isStill(p) || ++tick % 2) {
+      show(now / 1000);
       drawn = p;
       slow = elapsed > 24 && elapsed < 200 ? slow + 1 : Math.max(slow - 0.25, 0);
       if (slow > 12) { slow = 0; stage.lowerQuality(); }
@@ -44,10 +74,10 @@ async function start() {
     frame = visible ? requestAnimationFrame(draw) : 0;
   };
   // Resizing clears the canvas, so redraw straight away.
-  const resize = () => { stage.layout(); stage.render(reducedMotion ? 0.95 : p, last / 1000); };
+  const resize = () => { stage.layout(); if (reducedMotion) stage.render(0.8); else show(last / 1000); };
 
-  if (debug !== null) { p = +debug; showBeat(p); window.pose = (v) => { p = v; stage.render(v); showBeat(v); }; }
-  stage.render(reducedMotion ? 0.95 : p);
+  if (debug !== null) { p = +debug; showBeat(p); window.pose = (v) => { p = v; show(0); showBeat(v); }; }
+  if (reducedMotion) stage.render(0.8); else show(0);
   new ResizeObserver(resize).observe(canvas);
   if (debug === null && !reducedMotion) {
     new IntersectionObserver(([entry]) => {

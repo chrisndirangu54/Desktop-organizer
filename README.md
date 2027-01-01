@@ -120,9 +120,9 @@ Set the public address in `site/.env`; canonical, social and sitemap URLs all co
 ## Credits
 
 - Icons: [Lucide](https://lucide.dev), ISC License.
-- Website laptop: based on [EnergyOS notebook](https://sketchfab.com/3d-models/energyos-notebook-a5483e74a73143cdb3a453ebd167ce06) by cheb_max, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The logo was removed and the screen replaced.
-- Website photos, cropped and colour adjusted: [loose drawers](https://commons.wikimedia.org/wiki/File:2007_2099394562_card_catalog.jpg) by Justin Henry and [card catalogue](https://commons.wikimedia.org/wiki/File:2009_3962573662_card_catalog.jpg) by Stuart Caie, both [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/).
-- Website typeface: Barlow, SIL Open Font License.
+- Website laptop, folders and files: original models made in Blender for this project.
+- Website desktop pictures: wallpaper from [Rolling Hills](https://commons.wikimedia.org/wiki/File:Rolling_Hills_-_Flickr_-_Jaykhuang.jpg) by Jay Huang, [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/), cropped, with icons added. The small photo thumbnails are CC0 pictures from Wikimedia Commons by Fabrizio Lunardi, Brigitte Tohm, Clem Onojeghuo, Luke Chesser and rawpixel.com.
+- Website typefaces: Barlow and Quicksand, SIL Open Font License.
 
 ## Project status
 
