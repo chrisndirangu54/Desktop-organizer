@@ -32,6 +32,25 @@ MACOS_PROTECTED_ROOTS = (
 )
 MACOS_ROOT_ONLY = (Path("/Users"), Path("/Volumes"), Path("/private"), Path("/private/var"))
 MACOS_TEMP_ROOTS = (Path("/private/tmp"), Path("/private/var/folders"), Path("/private/var/tmp"))
+LINUX_PROTECTED_ROOTS = (
+    Path("/boot"),
+    Path("/dev"),
+    Path("/etc"),
+    Path("/lib"),
+    Path("/lib64"),
+    Path("/opt"),
+    Path("/proc"),
+    Path("/root"),
+    Path("/run"),
+    Path("/sbin"),
+    Path("/snap"),
+    Path("/srv"),
+    Path("/sys"),
+    Path("/usr"),
+    Path("/var"),
+)
+LINUX_ROOT_ONLY = (Path("/home"), Path("/media"), Path("/mnt"), Path("/tmp"))
+LINUX_TEMP_ROOTS = (Path("/tmp"), Path("/var/tmp"))
 
 
 class ScanCancelled(Exception):
@@ -70,6 +89,18 @@ def validate_root(root: Path) -> Path:
             for protected in protected_roots
         ) and not is_user_temp_subfolder:
             raise ValueError("This directory is inside a protected macOS location.")
+    elif sys.platform.startswith("linux"):
+        protected_roots = (*LINUX_PROTECTED_ROOTS, *LINUX_ROOT_ONLY)
+        temp_root = Path(tempfile.gettempdir()).resolve()
+        is_user_temp_subfolder = temp_root in root.parents and any(
+            temp_root == temp_parent or temp_parent in temp_root.parents
+            for temp_parent in LINUX_TEMP_ROOTS
+        )
+        if any(
+            root == protected or (protected not in LINUX_ROOT_ONLY and protected in root.parents)
+            for protected in protected_roots
+        ) and not is_user_temp_subfolder:
+            raise ValueError("This directory is inside a protected Linux location.")
     if root.parent != root and root.stat().st_dev != root.parent.stat().st_dev:
         raise ValueError("Choose a subfolder, not a filesystem root.")
     return root

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>File organizer for Windows and Mac, with undo | Tandao File Intelligence</title>
-<meta name="description" content="Sort a messy Downloads folder into tidy folders and clear out duplicates. Tandao File Intelligence previews every move, never deletes a file, and can undo it all. Free for Windows and macOS.">
+<title>File organizer for Windows, Mac, and Linux, with undo | Tandao File Intelligence</title>
+<meta name="description" content="Sort a messy Downloads folder into tidy folders and clear out duplicates. Tandao File Intelligence previews every move, never deletes a file, and can undo it all. Free for Windows, macOS, and Linux.">
 <link rel="canonical" href="%VITE_SITE_URL%/">
 <meta name="theme-color" content="#07110D">
 <meta name="robots" content="index, follow, max-image-preview:large">
@@ -15,7 +15,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Tandao File Intelligence">
 <meta property="og:title" content="Organize a messy folder in seconds">
-<meta property="og:description" content="A desktop file organizer for Windows and Mac that previews every move and can undo any of them.">
+<meta property="og:description" content="A desktop file organizer for Windows, Mac, and Linux that previews every move and can undo any of them.">
 <meta property="og:url" content="%VITE_SITE_URL%/">
 <meta property="og:image" content="%VITE_SITE_URL%/og.jpg">
 <meta property="og:image:width" content="1200">
@@ -28,12 +28,12 @@
   "@type": "SoftwareApplication",
   "name": "Tandao File Intelligence",
   "applicationCategory": "UtilitiesApplication",
-  "operatingSystem": "Windows 10, Windows 11, macOS 11 or later",
-  "description": "A local-first Windows and macOS file organizer that sorts loose files into folders by type, previews every move and can undo any organize.",
+  "operatingSystem": "Windows 10, Windows 11, macOS 11 or later, Linux",
+  "description": "A local-first Windows, macOS, and Linux file organizer that sorts loose files into folders by type, previews every move and can undo any organize.",
   "url": "%VITE_SITE_URL%/",
   "image": "%VITE_SITE_URL%/og.jpg",
   "downloadUrl": "https://github.com/chrisndirangu54/Desktop-organizer/releases/latest",
-  "softwareRequirements": "64-bit Windows 10 or 11, or macOS 11 or later (Intel or Apple silicon)",
+  "softwareRequirements": "64-bit Windows 10 or 11, macOS 11 or later (Intel or Apple silicon), or Ubuntu 22.04+ x86_64",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
 }
 </script>
@@ -69,7 +69,7 @@
 
       <div class="beat on" data-from="0" data-to="0.1">
         <h1>Organize a messy folder in seconds</h1>
-        <p>Tandao File Intelligence sorts loose files on your Windows PC or Mac into folders by type. You see every move first, and you can undo any of them.</p>
+        <p>Tandao File Intelligence sorts loose files on Windows, Mac, or Linux into folders by type. You see every move first, and you can undo any of them.</p>
         <a class="button" href="#download">{{icon:download}} Get the app</a>
         <p class="hint">Scroll to organize this one</p>
       </div>
@@ -140,7 +140,7 @@
   <section class="download" id="download">
     <div>
       <h2 class="words">Get Tandao File Intelligence</h2>
-      <p>Free for 64-bit Windows 10/11 and macOS 11 or later. No Python installation needed.</p>
+      <p>Free for Windows 10/11, macOS 11 or later, and Ubuntu 22.04+ on x86_64. No Python installation needed.</p>
       <div class="download-options">
         <div>
           <h3>Windows</h3>
@@ -155,13 +155,18 @@
           </div>
           <p>For macOS 11 or later. Choose the build for your Mac's processor.</p>
         </div>
+        <div>
+          <h3>Linux</h3>
+          <a class="button light" href="https://github.com/chrisndirangu54/Desktop-organizer/releases/latest/download/TandaoFileIntelligence-linux-x86_64.tar.gz">Download Linux archive</a>
+          <p>For Ubuntu 22.04+ and compatible x86_64 systems. Extract, then run the app.</p>
+        </div>
       </div>
       <p class="source">The Windows installer is unsigned. The macOS DMGs are not signed or notarized; macOS may show a security warning. Don’t disable security protections. <a href="https://github.com/chrisndirangu54/Desktop-organizer/archive/refs/heads/main.zip" rel="noopener">Download the source ZIP</a> or <a href="https://github.com/chrisndirangu54/Desktop-organizer/releases" rel="noopener">view all releases</a>.</p>
     </div>
     <ol>
-      <li><h3>Download the right build</h3><p>Choose the Windows installer, or select Apple silicon or Intel for your Mac.</p></li>
-      <li><h3>Install the app</h3><p>On Windows, run setup. On Mac, open the DMG and drag the app to Applications.</p></li>
-      <li><h3>Open the app</h3><p>Python is included. No administrator access is needed on Windows.</p></li>
+      <li><h3>Download the right build</h3><p>Choose Windows, Apple silicon, Intel Mac, or Linux for your computer.</p></li>
+      <li><h3>Install or extract</h3><p>Run Windows setup, drag the Mac app from its DMG to Applications, or extract the Linux archive.</p></li>
+      <li><h3>Open the app</h3><p>Python is included in each package. No administrator access is needed on Windows.</p></li>
     </ol>
   </section>
 
@@ -174,7 +179,7 @@
       <details><summary>Why does Windows warn that the installer is unsigned?</summary><p>The installer is not code-signed. Don’t bypass a browser, antivirus or Windows warning. If it’s blocked, report the exact warning and detection name so the file can be investigated.</p></details>
       <details><summary>Why does macOS warn about the app?</summary><p>The Mac DMGs are not signed or notarized. macOS may not be able to verify the app. Don’t disable Gatekeeper; use the source ZIP or wait for a signed release.</p></details>
       <details><summary>Does it use AI?</summary><p>Not by default. Files are sorted by type. If you install Ollama, you can let a model on your own PC sort small text files by what they say.</p></details>
-      <details><summary>Does it work on Mac or Linux?</summary><p>It supports macOS 11 or later on Intel and Apple silicon, as well as 64-bit Windows 10 and 11. Linux is not currently supported.</p></details>
+      <details><summary>Does it work on Mac or Linux?</summary><p>It supports macOS 11 or later on Intel and Apple silicon, 64-bit Windows 10 and 11, and Ubuntu 22.04+ on x86_64 Linux. Other Linux distributions may work if they are compatible with Ubuntu 22.04's system libraries.</p></details>
     </div>
   </section>
 </main>
@@ -183,5 +188,6 @@
   <p>Tandao File Intelligence</p>
   <p>Desktop wallpaper: <a href="https://commons.wikimedia.org/wiki/File:Rolling_Hills_-_Flickr_-_Jaykhuang.jpg" rel="noopener">Rolling Hills</a> by Jay Huang, <a href="https://creativecommons.org/licenses/by/2.0/" rel="noopener license">CC BY 2.0</a>, cropped, with icons added. Icons by <a href="https://lucide.dev" rel="noopener">Lucide</a>.</p>
 </footer>
+<script data-name="BMC-Widget" data-cfasync="false" src="https://cdnjs.buymeacoffee.com/1.0.0/widget.prod.min.js" data-id="xmwa" data-description="Support me on Buy Me a coffee!" data-message="" data-color="#5F7FFF" data-position="Right" data-x_margin="18" data-y_margin="18"></script>
 </body>
 </html>

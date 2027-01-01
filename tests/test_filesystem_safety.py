@@ -53,11 +53,20 @@ class FilesystemSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_root(Path("/System"))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux system path check")
+    def test_rejects_linux_system_root(self):
+        with self.assertRaises(ValueError):
+            validate_root(Path("/etc"))
+
     def test_rejects_macos_user_library_when_running_on_other_platform(self):
         home = self.root / "mac-home"
         library_folder = home / "Library" / "Preferences"
         library_folder.mkdir(parents=True)
-        with patch("filesystem_safety.sys.platform", "darwin"), patch.object(Path, "home", return_value=home):
+        with (
+            patch("filesystem_safety.sys.platform", "darwin"),
+            patch("filesystem_safety.tempfile.gettempdir", return_value="/private/var/folders/test/T"),
+            patch.object(Path, "home", return_value=home),
+        ):
             with self.assertRaises(ValueError):
                 validate_root(library_folder)
 

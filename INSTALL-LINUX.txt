@@ -1,0 +1,35 @@
+Tandao File Intelligence — Linux x86_64
+========================================
+
+DOWNLOAD
+Download the portable archive from the latest release:
+https://github.com/chrisndirangu54/Desktop-organizer/releases/latest/download/TandaoFileIntelligence-linux-x86_64.tar.gz
+
+Ubuntu 22.04 or a compatible x86_64 Linux distribution is required. A
+graphical desktop session is required.
+
+RUN
+1. Extract the .tar.gz archive.
+2. Open the extracted TandaoFileIntelligence-linux-x86_64 folder.
+3. Run:
+
+   ./TandaoFileIntelligence
+
+The archive is portable; Python is not required. No administrator access is
+needed. Your operation history is stored under:
+
+   ~/.local/share/TandaoFileIntelligence/history.sqlite3
+
+If XDG_DATA_HOME is set, the history is stored under
+$XDG_DATA_HOME/TandaoFileIntelligence/history.sqlite3 instead.
+
+SAFETY
+- Choose a specific working folder, not a filesystem root or Linux system
+  folder.
+- The application does not delete files. Proposed moves require your review
+  and explicit approval.
+- File contents are not uploaded to a cloud service. Optional local AI sends
+  eligible text only to Ollama on this computer.
+
+PROJECT
+https://github.com/chrisndirangu54/Desktop-organizer

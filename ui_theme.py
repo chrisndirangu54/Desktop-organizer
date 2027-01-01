@@ -39,6 +39,9 @@ ICON_SIZES = (16, 20, 24, 28, 32, 40, 48)
 if sys.platform == "darwin":
     BODY_FONT = "Helvetica Neue"
     LABEL_FONT = "Helvetica Neue"
+elif sys.platform.startswith("linux"):
+    BODY_FONT = "DejaVu Sans"
+    LABEL_FONT = "DejaVu Sans"
 else:
     BODY_FONT = "Segoe UI"
     LABEL_FONT = "Bahnschrift"

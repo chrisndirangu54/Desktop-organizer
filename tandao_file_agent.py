@@ -34,6 +34,8 @@ def app_data_directory(system: str | None = None, home: Path | None = None, envi
         base = Path(environment.get("LOCALAPPDATA", home))
     elif system == "darwin":
         base = home / "Library" / "Application Support"
+    elif system.startswith("linux"):
+        base = Path(environment.get("XDG_DATA_HOME", home / ".local" / "share"))
     else:
         base = Path(environment.get("XDG_DATA_HOME", home / ".local" / "share"))
     return base / "TandaoFileIntelligence"
@@ -50,6 +52,8 @@ def open_folder_in_file_manager(folder: Path, system: str | None = None) -> None
         os.startfile(str(folder))
     elif system == "darwin":
         subprocess.Popen(["open", str(folder)])
+    elif system.startswith("linux"):
+        subprocess.Popen(["xdg-open", str(folder)])
 
 
 CATEGORIES = {
@@ -1683,7 +1687,7 @@ class App(tk.Tk):
         folder = resolved if resolved.is_dir() else resolved.parent
         if not folder.is_dir() or not _is_within(folder, self.root_dir):
             raise ValueError("The selected folder is no longer inside the indexed root.")
-        if sys.platform in ("win32", "darwin"):
+        if sys.platform in ("win32", "darwin") or sys.platform.startswith("linux"):
             open_folder_in_file_manager(folder)
         else:
             messagebox.showinfo("Open folder", f"Open this folder in your file manager:\n{folder}", parent=dialog_parent or self)

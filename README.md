@@ -1,10 +1,10 @@
 # Tandao File Intelligence
 
-A local-first Windows and macOS desktop organiser that scans a folder, proposes category-based moves, and waits for explicit approval before changing files.
+A local-first Windows, macOS, and Linux desktop organiser that scans a folder, proposes category-based moves, and waits for explicit approval before changing files.
 
 ## Features
 
-- Windows 10/11 and macOS 11 or newer desktop interface using Python and Tkinter.
+- Windows 10/11, macOS 11 or newer, and Ubuntu 22.04+ (x86_64) desktop interface using Python and Tkinter.
 - Scans loose files in the chosen folder; including subfolders is opt-in. Directory symlinks are never followed.
 - Deterministic file classification by extension: documents, spreadsheets, presentations, images, 3D models, video, audio, archives and code. Any other type goes to an **Other** folder, and the list is grouped by type.
 - SHA-256 exact-duplicate detection, with reversible removal: one copy always stays and the extras move to a **Removed duplicates** folder. Nothing is deleted.
@@ -23,6 +23,7 @@ A local-first Windows and macOS desktop organiser that scans a folder, proposes 
 - Python 3.10 or newer.
 - Windows: Tkinter (included with standard Windows Python installations).
 - macOS: Python 3.10 or newer with Tkinter.
+- Linux: Python 3.10 or newer with Tkinter and a graphical desktop session.
 
 There are no third-party runtime dependencies.
 
@@ -105,7 +106,21 @@ bash build_macos.sh arm64   # Apple silicon
 bash build_macos.sh x86_64  # Intel
 ```
 
-The script runs the tests and desktop smoke test, then writes an architecture-specific DMG to `dist/`. Pushing a version tag builds and publishes the Windows installer and both macOS DMGs.
+The script runs the tests and desktop smoke test, then writes an architecture-specific DMG to `dist/`. A release tag publishes the Windows installer, both macOS DMGs, and the Linux x86_64 archive.
+
+## Install on Linux
+
+Download and extract the [Linux x86_64 portable archive](https://github.com/chrisndirangu54/Desktop-organizer/releases/latest/download/TandaoFileIntelligence-linux-x86_64.tar.gz) from [GitHub Releases](https://github.com/chrisndirangu54/Desktop-organizer/releases/latest), then run `./TandaoFileIntelligence` from the extracted directory. It requires Ubuntu 22.04 or a compatible x86_64 Linux distribution with a graphical desktop. Python is bundled; no system-wide install or administrator access is needed.
+
+## Build the Linux archive
+
+On Ubuntu 22.04 or newer, install `python3-tk`, `python3-venv`, and `xvfb`, then run:
+
+```sh
+bash build_linux.sh
+```
+
+The script runs the tests and desktop smoke test and creates `dist/TandaoFileIntelligence-linux-x86_64.tar.gz`.
  
 ## Safety model and limitations
 
@@ -129,6 +144,7 @@ The operation journal is stored at:
 
 - Windows: `%LOCALAPPDATA%\TandaoFileIntelligence\history.sqlite3`
 - macOS: `~/Library/Application Support/TandaoFileIntelligence/history.sqlite3`
+- Linux: `$XDG_DATA_HOME/TandaoFileIntelligence/history.sqlite3`, or `~/.local/share/TandaoFileIntelligence/history.sqlite3` when XDG_DATA_HOME is unset.
 
 File contents are not uploaded to a cloud service. The app has no remote inference endpoint; when optional Ollama classification is enabled, eligible file text is sent only to the loopback Ollama service on this computer.
 

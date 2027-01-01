@@ -54,8 +54,23 @@ jobs:
           name: release-macos-${{ matrix.architecture }}
           path: dist/TandaoFileIntelligence-macOS-${{ matrix.architecture }}.dmg
 
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Tkinter and virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-pip python3-tk python3-venv xvfb
+      - name: Build and test Linux app
+        run: bash build_linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/TandaoFileIntelligence-linux-x86_64.tar.gz
+
   publish:
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -71,5 +86,6 @@ jobs:
             dist/TandaoFileIntelligence-Setup.exe \
             dist/TandaoFileIntelligence-macOS-x86_64.dmg \
             dist/TandaoFileIntelligence-macOS-arm64.dmg \
+            dist/TandaoFileIntelligence-linux-x86_64.tar.gz \
             --title "Tandao File Intelligence $GITHUB_REF_NAME" \
             --generate-notes

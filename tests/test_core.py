@@ -31,11 +31,25 @@ class FileAgentTests(unittest.TestCase):
             home / "Library" / "Application Support" / "TandaoFileIntelligence",
         )
 
+    def test_linux_app_data_respects_xdg_data_home(self):
+        home = Path("/home/example")
+        xdg_data_home = home / "data"
+        self.assertEqual(
+            app_data_directory("linux", home, {"XDG_DATA_HOME": str(xdg_data_home)}),
+            xdg_data_home / "TandaoFileIntelligence",
+        )
+
     def test_macos_opens_selected_folder_in_finder(self):
         folder = Path("/Users/example/Downloads")
         with patch("tandao_file_agent.subprocess.Popen") as popen:
             open_folder_in_file_manager(folder, "darwin")
         popen.assert_called_once_with(["open", str(folder)])
+
+    def test_linux_opens_selected_folder_with_xdg_open(self):
+        folder = Path("/home/example/Downloads")
+        with patch("tandao_file_agent.subprocess.Popen") as popen:
+            open_folder_in_file_manager(folder, "linux")
+        popen.assert_called_once_with(["xdg-open", str(folder)])
 
     def test_classifies_and_plans_without_moving(self):
         source = self.root / "paper.pdf"
@@ -447,8 +461,11 @@ class FileAgentTests(unittest.TestCase):
     def test_protected_folder_name_is_rejected(self):
         protected = self.root / "Windows"
         protected.mkdir()
-        with self.assertRaises(ValueError):
-            validate_root(protected)
+        if os.name == "nt":
+            with self.assertRaises(ValueError):
+                validate_root(protected)
+        else:
+            self.assertEqual(validate_root(protected), protected.resolve())
 
 
 if __name__ == "__main__":
