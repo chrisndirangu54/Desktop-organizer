@@ -1,4 +1,4 @@
-"""Tandao File Intelligence Agent — safe, local-first Windows organiser."""
+"""Tandao File Intelligence Agent — safe, local-first desktop organiser."""
 from __future__ import annotations
 
 import hashlib
@@ -9,6 +9,7 @@ import re
 import sqlite3
 import stat
 import sys
+import subprocess
 import time
 import json
 import urllib.request
@@ -16,15 +17,41 @@ import tkinter as tk
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+from typing import Mapping
 
-from filesystem_safety import PROTECTED_NAMES, ScanCancelled, validate_root
+from filesystem_safety import ScanCancelled, is_protected_directory_name, validate_root
 from metadata_intelligence import collect_metadata, detect_relationships, recommend_folders, search_metadata, parse_size_mib
 from ui_theme import AMBER, SURFACE, FolderRail, apply_theme, category_icons, enable_high_dpi, load_icons, set_app_icon
 
 APP_NAME = "Tandao File Intelligence"
-APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TandaoFileIntelligence"
+
+
+def app_data_directory(system: str | None = None, home: Path | None = None, environment: Mapping[str, str] | None = None) -> Path:
+    system = system or sys.platform
+    home = Path.home() if home is None else home
+    environment = os.environ if environment is None else environment
+    if system == "win32":
+        base = Path(environment.get("LOCALAPPDATA", home))
+    elif system == "darwin":
+        base = home / "Library" / "Application Support"
+    else:
+        base = Path(environment.get("XDG_DATA_HOME", home / ".local" / "share"))
+    return base / "TandaoFileIntelligence"
+
+
+APP_DIR = app_data_directory()
 DB_PATH = APP_DIR / "history.sqlite3"
 OTHER = "Other"
+
+
+def open_folder_in_file_manager(folder: Path, system: str | None = None) -> None:
+    system = system or sys.platform
+    if system == "win32":
+        os.startfile(str(folder))
+    elif system == "darwin":
+        subprocess.Popen(["open", str(folder)])
+
+
 CATEGORIES = {
     "Documents": {".pdf", ".doc", ".docx", ".docm", ".dot", ".dotx", ".odt", ".rtf", ".txt", ".md", ".tex", ".log",
                   ".pages", ".wps", ".xps", ".epub", ".mobi", ".azw3", ".eml", ".msg"},
@@ -88,7 +115,8 @@ def _stays_put(path: Path, st: os.stat_result, category: str, siblings: set[str]
     ``siblings`` holds the lower-case extensions found in the same folder.
     """
     suffix = path.suffix.lower()
-    hidden = getattr(st, "st_file_attributes", 0) & (stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM)
+    hidden_attributes = getattr(stat, "FILE_ATTRIBUTE_HIDDEN", 0) | getattr(stat, "FILE_ATTRIBUTE_SYSTEM", 0)
+    hidden = getattr(st, "st_file_attributes", 0) & hidden_attributes
     if hidden or path.name.startswith((".", "~$")) or suffix in STAY_SUFFIXES:
         return True
     if suffix == ".bin" and ".gltf" in siblings:
@@ -205,7 +233,7 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
     try:
         for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
             base = Path(current)
-            dirs[:] = [d for d in dirs if not (base / d).is_symlink() and d.lower() not in PROTECTED_NAMES]
+            dirs[:] = [d for d in dirs if not (base / d).is_symlink() and not is_protected_directory_name(d)]
             if not recursive:
                 dirs[:] = []
             elif base == root:
@@ -1655,10 +1683,10 @@ class App(tk.Tk):
         folder = resolved if resolved.is_dir() else resolved.parent
         if not folder.is_dir() or not _is_within(folder, self.root_dir):
             raise ValueError("The selected folder is no longer inside the indexed root.")
-        if os.name != "nt":
-            messagebox.showinfo("Windows Explorer", f"Open this folder on Windows:\n{folder}", parent=dialog_parent or self)
-            return
-        os.startfile(str(folder))
+        if sys.platform in ("win32", "darwin"):
+            open_folder_in_file_manager(folder)
+        else:
+            messagebox.showinfo("Open folder", f"Open this folder in your file manager:\n{folder}", parent=dialog_parent or self)
 
     def _open_selected_metadata_folder(self):
         try:

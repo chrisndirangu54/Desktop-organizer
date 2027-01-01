@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
@@ -35,8 +36,12 @@ CATEGORY_COLORS = {
 ASSETS = Path(__file__).resolve().parent / "assets"
 ICON_SIZES = (16, 20, 24, 28, 32, 40, 48)
 
-BODY_FONT = "Segoe UI"
-LABEL_FONT = "Bahnschrift"
+if sys.platform == "darwin":
+    BODY_FONT = "Helvetica Neue"
+    LABEL_FONT = "Helvetica Neue"
+else:
+    BODY_FONT = "Segoe UI"
+    LABEL_FONT = "Bahnschrift"
 
 
 def enable_high_dpi() -> None:
@@ -277,7 +282,8 @@ class FolderRail(tk.Canvas):
         index = index if self._usable(index) else None
         if index != self._hover:
             self._hover = index
-            self.configure(cursor="hand2" if index is not None else "")
+            cursor = "pointinghand" if sys.platform == "darwin" else "hand2"
+            self.configure(cursor=cursor if index is not None else "")
             self._draw()
 
     def _on_motion(self, event):

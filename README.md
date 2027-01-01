@@ -1,10 +1,10 @@
 # Tandao File Intelligence
 
-A local-first Windows desktop organiser that scans a folder, proposes category-based moves, and waits for explicit approval before changing files.
+A local-first Windows and macOS desktop organiser that scans a folder, proposes category-based moves, and waits for explicit approval before changing files.
 
-## v0.1 scope
+## Features
 
-- Windows 10/11 desktop interface using Python and Tkinter.
+- Windows 10/11 and macOS 11 or newer desktop interface using Python and Tkinter.
 - Scans loose files in the chosen folder; including subfolders is opt-in. Directory symlinks are never followed.
 - Deterministic file classification by extension: documents, spreadsheets, presentations, images, 3D models, video, audio, archives and code. Any other type goes to an **Other** folder, and the list is grouped by type.
 - SHA-256 exact-duplicate detection, with reversible removal: one copy always stays and the extras move to a **Removed duplicates** folder. Nothing is deleted.
@@ -21,7 +21,8 @@ A local-first Windows desktop organiser that scans a folder, proposes category-b
 ## Requirements
 
 - Python 3.10 or newer.
-- Tkinter (included with standard Windows Python installations).
+- Windows: Tkinter (included with standard Windows Python installations).
+- macOS: Python 3.10 or newer with Tkinter.
 
 There are no third-party runtime dependencies.
 
@@ -33,13 +34,21 @@ py -3 -m venv .venv
 py tandao_file_agent.py
 ```
 
+On macOS, install Python 3.10 or newer with Tkinter, then run:
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python3 tandao_file_agent.py
+```
+
 Select **Choose folder** and pick a subfolder. The app scans it straight away and shows where each file would go; scanning never moves anything. Select **Organize** to move every listed file, click a category folder to organize only that category, or select individual rows first. The button always states how many files it will move, and asks for confirmation. Exact duplicates are labelled in the list. **Remove duplicates** keeps one copy of each and moves the extras to a **Removed duplicates** folder inside the folder you chose; if you skip it, copies are organized with everything else. Removing duplicates doesn't free disk space until you delete that folder yourself. Files whose name is already used in the destination never move. Files inside subfolders are left alone unless you turn on **Also move files out of subfolders** under **Options**; leave it off for folders that contain projects or apps. The **History** tab lists every organize and every duplicate removal with its date, folder and files; select one and choose **Put files back** to restore just those files, even if you have organized again since. **Undo last** restores the most recent recorded batch if the original paths are available.
 
 ## Optional local semantic classification
 
 The **Sort text files by content with local AI** control, under **Options**, is off by default. To enable it:
 
-1. Install [Ollama](https://ollama.com/) on the same Windows computer.
+1. Install [Ollama](https://ollama.com/) on the same computer.
 2. In a terminal, download a local model, for example: `ollama pull qwen2.5:3b`.
 3. Keep Ollama running, enable the local-AI checkbox, and enter the installed model tag.
 4. Scan and inspect the proposed destinations and confidence labels before approving any move.
@@ -76,11 +85,31 @@ Install Python 3.10 or newer and [Inno Setup 6](https://jrsoftware.org/isinfo.ph
 .\build_installer.ps1 -Version 0.1.0
 ```
 
-The script runs the test suite, creates a bundled executable, and writes `dist\TandaoFileIntelligence-Setup.exe`. Pushing a version tag such as `v0.1.0` runs the Windows release workflow and publishes the installer to GitHub Releases.
+The script runs the test suite, creates a bundled executable, and writes `dist\TandaoFileIntelligence-Setup.exe`.
+
+## Install on macOS
+
+Download the DMG for your Mac from [GitHub Releases](https://github.com/chrisndirangu54/Desktop-organizer/releases/latest):
+
+- [Apple silicon (M1 or newer)](https://github.com/chrisndirangu54/Desktop-organizer/releases/latest/download/TandaoFileIntelligence-macOS-arm64.dmg)
+- [Intel Mac](https://github.com/chrisndirangu54/Desktop-organizer/releases/latest/download/TandaoFileIntelligence-macOS-x86_64.dmg)
+
+Open the DMG and drag Tandao File Intelligence to Applications. The app supports macOS 11 or newer and does not require Python. The DMGs are not signed or notarized; macOS may show a security warning. Do not disable Gatekeeper. A signed/notarized build requires Apple Developer credentials.
+
+## Build the macOS DMG
+
+On a Mac with Python 3.10 or newer and Tkinter, run the script for the machine's processor architecture:
+
+```sh
+bash build_macos.sh arm64   # Apple silicon
+bash build_macos.sh x86_64  # Intel
+```
+
+The script runs the tests and desktop smoke test, then writes an architecture-specific DMG to `dist/`. Pushing a version tag builds and publishes the Windows installer and both macOS DMGs.
  
 ## Safety model and limitations
 
-- Select a specific working folder; filesystem roots, the profile root, and well-known Windows system directory names are rejected.
+- Select a specific working folder; filesystem roots, the profile root, Windows system locations, and macOS system locations are rejected.
 - Files and destinations are checked to remain inside the selected folder.
 - Symlinks are skipped; the scanner does not follow directory symlinks.
 - The preview records file size, modification time and inode; eligible files up to 128 MiB also receive a SHA-256 content fingerprint that is rechecked before movement, detecting same-size edits even when timestamps are restored.
@@ -98,7 +127,8 @@ The script runs the test suite, creates a bundled executable, and writes `dist\T
 
 The operation journal is stored at:
 
-`%LOCALAPPDATA%\TandaoFileIntelligence\history.sqlite3`
+- Windows: `%LOCALAPPDATA%\TandaoFileIntelligence\history.sqlite3`
+- macOS: `~/Library/Application Support/TandaoFileIntelligence/history.sqlite3`
 
 File contents are not uploaded to a cloud service. The app has no remote inference endpoint; when optional Ollama classification is enabled, eligible file text is sent only to the loopback Ollama service on this computer.
 
@@ -143,4 +173,4 @@ The `metadata_intelligence.py` module provides privacy-preserving building block
 - Recommends category grouping only when a folder contains at least three files in a supported category.
 - Skips symlinks and protected directories, and supports cooperative cancellation.
 
-The **Find files** tab exposes these capabilities after you choose a working folder. Select **Build index**, then search by filename or path; results filter as you type or change the extension and optional minimum/maximum size bounds in MiB, with work kept off the UI thread. The **Related files** tab distinguishes shared-name hints from low-confidence time clusters. Select a relationship and choose **Show related files** (or double-click the row) to review its member files, indexed sizes, timestamps, and containing folders. Time-cluster explanations describe adjacent modification gaps rather than implying that the entire sequence fits inside one window. **Folder suggestions** explains the evidence behind each grouping recommendation. Select a result and use **Open containing folder** (or double-click a row) to open the folder in Windows Explorer; the application does not execute the selected file. Indexing and search run in background workers. Metadata is retained in memory for the current session only. Changing the selected root or completing any move/undo attempt invalidates the previous index, which must be rebuilt before searching again. No recommendation changes the filesystem.
+The **Find files** tab exposes these capabilities after you choose a working folder. Select **Build index**, then search by filename or path; results filter as you type or change the extension and optional minimum/maximum size bounds in MiB, with work kept off the UI thread. The **Related files** tab distinguishes shared-name hints from low-confidence time clusters. Select a relationship and choose **Show related files** (or double-click the row) to review its member files, indexed sizes, timestamps, and containing folders. Time-cluster explanations describe adjacent modification gaps rather than implying that the entire sequence fits inside one window. **Folder suggestions** explains the evidence behind each grouping recommendation. Select a result and use **Open containing folder** (or double-click a row) to open its location in the system file manager; the application does not execute the selected file. Indexing and search run in background workers. Metadata is retained in memory for the current session only. Changing the selected root or completing any move/undo attempt invalidates the previous index, which must be rebuilt before searching again. No recommendation changes the filesystem.

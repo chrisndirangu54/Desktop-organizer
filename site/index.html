@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>File organizer for Windows, with undo | Tandao File Intelligence</title>
-<meta name="description" content="Sort a messy Downloads folder into tidy folders and clear out duplicates. Tandao File Intelligence previews every move, never deletes a file, and can undo it all. Free for Windows 10 and 11.">
+<title>File organizer for Windows and Mac, with undo | Tandao File Intelligence</title>
+<meta name="description" content="Sort a messy Downloads folder into tidy folders and clear out duplicates. Tandao File Intelligence previews every move, never deletes a file, and can undo it all. Free for Windows and macOS.">
 <link rel="canonical" href="%VITE_SITE_URL%/">
 <meta name="theme-color" content="#07110D">
 <meta name="robots" content="index, follow, max-image-preview:large">
@@ -15,7 +15,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Tandao File Intelligence">
 <meta property="og:title" content="Organize a messy folder in seconds">
-<meta property="og:description" content="A Windows file organizer that previews every move and can undo any of them.">
+<meta property="og:description" content="A desktop file organizer for Windows and Mac that previews every move and can undo any of them.">
 <meta property="og:url" content="%VITE_SITE_URL%/">
 <meta property="og:image" content="%VITE_SITE_URL%/og.jpg">
 <meta property="og:image:width" content="1200">
@@ -28,12 +28,12 @@
   "@type": "SoftwareApplication",
   "name": "Tandao File Intelligence",
   "applicationCategory": "UtilitiesApplication",
-  "operatingSystem": "Windows 10, Windows 11",
-  "description": "A local-first Windows file organizer that sorts loose files into folders by type, previews every move and can undo any organize.",
+  "operatingSystem": "Windows 10, Windows 11, macOS 11 or later",
+  "description": "A local-first Windows and macOS file organizer that sorts loose files into folders by type, previews every move and can undo any organize.",
   "url": "%VITE_SITE_URL%/",
   "image": "%VITE_SITE_URL%/og.jpg",
-  "downloadUrl": "https://github.com/chrisndirangu54/Desktop-organizer/releases/latest/download/TandaoFileIntelligence-Setup.exe",
-  "softwareRequirements": "Windows 10 or Windows 11 (64-bit)",
+  "downloadUrl": "https://github.com/chrisndirangu54/Desktop-organizer/releases/latest",
+  "softwareRequirements": "64-bit Windows 10 or 11, or macOS 11 or later (Intel or Apple silicon)",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
 }
 </script>
@@ -69,8 +69,8 @@
 
       <div class="beat on" data-from="0" data-to="0.1">
         <h1>Organize a messy folder in seconds</h1>
-        <p>Tandao File Intelligence sorts loose files on your Windows PC into folders by type. You see every move first, and you can undo any of them.</p>
-        <a class="button" href="#download">{{icon:download}} Get it for Windows</a>
+        <p>Tandao File Intelligence sorts loose files on your Windows PC or Mac into folders by type. You see every move first, and you can undo any of them.</p>
+        <a class="button" href="#download">{{icon:download}} Get the app</a>
         <p class="hint">Scroll to organize this one</p>
       </div>
       <div class="beat" data-from="0.13" data-to="0.39">
@@ -140,14 +140,28 @@
   <section class="download" id="download">
     <div>
       <h2 class="words">Get Tandao File Intelligence</h2>
-      <p>Free for Windows 10 and 11 (64-bit). No Python installation or administrator access needed.</p>
-      <a class="button light" href="https://github.com/chrisndirangu54/Desktop-organizer/releases/latest/download/TandaoFileIntelligence-Setup.exe">{{icon:download}} Download Windows installer</a>
-      <p class="source">The installer is not code-signed. Don’t bypass browser, antivirus or Windows security warnings. <a href="https://github.com/chrisndirangu54/Desktop-organizer/archive/refs/heads/main.zip" rel="noopener">Download the source ZIP</a> or <a href="https://github.com/chrisndirangu54/Desktop-organizer/releases" rel="noopener">view all releases</a>.</p>
+      <p>Free for 64-bit Windows 10/11 and macOS 11 or later. No Python installation needed.</p>
+      <div class="download-options">
+        <div>
+          <h3>Windows</h3>
+          <a class="button light" href="https://github.com/chrisndirangu54/Desktop-organizer/releases/latest/download/TandaoFileIntelligence-Setup.exe">{{icon:download}} Download installer</a>
+          <p>For 64-bit Windows 10 and 11.</p>
+        </div>
+        <div>
+          <h3>macOS</h3>
+          <div class="mac-downloads">
+            <a class="button light" href="https://github.com/chrisndirangu54/Desktop-organizer/releases/latest/download/TandaoFileIntelligence-macOS-arm64.dmg">Apple silicon</a>
+            <a class="button light" href="https://github.com/chrisndirangu54/Desktop-organizer/releases/latest/download/TandaoFileIntelligence-macOS-x86_64.dmg">Intel Mac</a>
+          </div>
+          <p>For macOS 11 or later. Choose the build for your Mac's processor.</p>
+        </div>
+      </div>
+      <p class="source">The Windows installer is unsigned. The macOS DMGs are not signed or notarized; macOS may show a security warning. Don’t disable security protections. <a href="https://github.com/chrisndirangu54/Desktop-organizer/archive/refs/heads/main.zip" rel="noopener">Download the source ZIP</a> or <a href="https://github.com/chrisndirangu54/Desktop-organizer/releases" rel="noopener">view all releases</a>.</p>
     </div>
     <ol>
-      <li><h3>Download the setup file</h3><p>Save TandaoFileIntelligence-Setup.exe from the latest release.</p></li>
-      <li><h3>Install for your account</h3><p>Run setup and follow the prompts. It installs in your user profile; no administrator access is required.</p></li>
-      <li><h3>Open the app</h3><p>Launch Tandao File Intelligence from the Start menu. Python is included.</p></li>
+      <li><h3>Download the right build</h3><p>Choose the Windows installer, or select Apple silicon or Intel for your Mac.</p></li>
+      <li><h3>Install the app</h3><p>On Windows, run setup. On Mac, open the DMG and drag the app to Applications.</p></li>
+      <li><h3>Open the app</h3><p>Python is included. No administrator access is needed on Windows.</p></li>
     </ol>
   </section>
 
@@ -155,11 +169,12 @@
     <h2 class="words">Questions</h2>
     <div>
       <details><summary>Can I put my files back after organizing?</summary><p>Yes. Open the History tab, select any organize or duplicate removal and choose “Put files back”. Edits you’ve made since then are kept.</p></details>
-      <details><summary>Is it safe to use on my Downloads folder?</summary><p>Yes, that’s what it’s for. Only loose files are moved, and files in subfolders stay where they are. Windows system folders and whole drives can’t be chosen.</p></details>
-      <details><summary>Do I need Python or administrator access?</summary><p>No. The installer includes the app and installs it for your Windows account without administrator access. The source ZIP remains available if you prefer to run the Python source yourself.</p></details>
+      <details><summary>Is it safe to use on my Downloads folder?</summary><p>Yes, that’s what it’s for. Only loose files are moved, and files in subfolders stay where they are. Windows and macOS system folders and filesystem roots can’t be chosen.</p></details>
+      <details><summary>Do I need Python or administrator access?</summary><p>No. The Windows installer and Mac DMG bundle the app. The Windows installer is per-user and does not need administrator access. The source ZIP remains available if you prefer to run Python yourself.</p></details>
       <details><summary>Why does Windows warn that the installer is unsigned?</summary><p>The installer is not code-signed. Don’t bypass a browser, antivirus or Windows warning. If it’s blocked, report the exact warning and detection name so the file can be investigated.</p></details>
+      <details><summary>Why does macOS warn about the app?</summary><p>The Mac DMGs are not signed or notarized. macOS may not be able to verify the app. Don’t disable Gatekeeper; use the source ZIP or wait for a signed release.</p></details>
       <details><summary>Does it use AI?</summary><p>Not by default. Files are sorted by type. If you install Ollama, you can let a model on your own PC sort small text files by what they say.</p></details>
-      <details><summary>Does it work on Mac or Linux?</summary><p>It’s built and tested for 64-bit Windows 10 and 11 only.</p></details>
+      <details><summary>Does it work on Mac or Linux?</summary><p>It supports macOS 11 or later on Intel and Apple silicon, as well as 64-bit Windows 10 and 11. Linux is not currently supported.</p></details>
     </div>
   </section>
 </main>

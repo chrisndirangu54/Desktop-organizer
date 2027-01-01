@@ -1,4 +1,4 @@
-name: Build Windows installer
+name: Build desktop releases
 
 on:
   push:
@@ -8,7 +8,7 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,8 +22,54 @@ jobs:
         run: |
           $version = $env:GITHUB_REF_NAME -replace '^v', ''
           .\build_installer.ps1 -Version $version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/TandaoFileIntelligence-Setup.exe
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            architecture: x86_64
+            python_architecture: x64
+          - runner: macos-15
+            architecture: arm64
+            python_architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.python_architecture }}
+      - name: Build and test macOS app
+        env:
+          MACOS_ARCH: ${{ matrix.architecture }}
+        run: bash build_macos.sh "$MACOS_ARCH"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-${{ matrix.architecture }}
+          path: dist/TandaoFileIntelligence-macOS-${{ matrix.architecture }}.dmg
+
+  publish:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: gh release create $env:GITHUB_REF_NAME .\dist\TandaoFileIntelligence-Setup.exe --title "Tandao File Intelligence $env:GITHUB_REF_NAME" --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/TandaoFileIntelligence-Setup.exe \
+            dist/TandaoFileIntelligence-macOS-x86_64.dmg \
+            dist/TandaoFileIntelligence-macOS-arm64.dmg \
+            --title "Tandao File Intelligence $GITHUB_REF_NAME" \
+            --generate-notes

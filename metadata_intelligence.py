@@ -12,7 +12,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from filesystem_safety import PROTECTED_NAMES, ScanCancelled, validate_root
+from filesystem_safety import ScanCancelled, is_protected_directory_name, validate_root
 
 
 @dataclass(frozen=True)
@@ -49,7 +49,7 @@ def collect_metadata(root: Path, cancel_event=None, progress=None) -> list[FileM
     visited = 0
     for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
         base = Path(current)
-        dirs[:] = [d for d in dirs if not (base / d).is_symlink() and d.lower() not in PROTECTED_NAMES]
+        dirs[:] = [d for d in dirs if not (base / d).is_symlink() and not is_protected_directory_name(d)]
         for name in files:
             if cancel_event is not None and cancel_event.is_set():
                 raise ScanCancelled()

@@ -148,6 +148,11 @@ h1 {
 @keyframes glow { from { opacity: 0.2; transform: scale(1); } to { opacity: 0.5; transform: scale(1.12) rotate(-2deg); } }
 .download p { color: var(--mint); margin-top: 1rem; max-width: 32em; }
 .download .button { margin-top: 1.8rem; font-size: 1.25rem; padding: 1.05rem 1.9rem; }
+.download-options { display: grid; gap: 1.4rem; margin-top: 1.7rem; }
+.download-options > div { display: grid; justify-items: start; gap: 0.25rem; }
+.download-options .button { margin-top: 0.4rem; }
+.mac-downloads { display: flex; flex-wrap: wrap; gap: 0.7rem; }
+.download-options .mac-downloads .button { font-size: 1rem; padding: 0.8rem 1.1rem; }
 .download ol { counter-reset: step; display: grid; gap: 1.9rem; align-content: start; }
 .download li { counter-increment: step; display: grid; grid-template-columns: 2.6rem 1fr; }
 .download li::before { content: counter(step); grid-row: span 2; font: 700 1.9rem/1 var(--display); color: var(--amber); }

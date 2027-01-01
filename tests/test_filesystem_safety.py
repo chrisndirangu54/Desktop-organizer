@@ -1,5 +1,8 @@
+import os
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from filesystem_safety import ScanCancelled as SharedScanCancelled, validate_root
@@ -35,6 +38,28 @@ class FilesystemSafetyTests(unittest.TestCase):
             self.skipTest("Symbolic-link creation is not permitted in this environment.")
         with self.assertRaises(ValueError):
             validate_root(link)
+
+    def test_windows_protected_names_only_apply_on_windows(self):
+        protected = self.root / "Windows"
+        protected.mkdir()
+        if os.name == "nt":
+            with self.assertRaises(ValueError):
+                validate_root(protected)
+        else:
+            self.assertEqual(validate_root(protected), protected.resolve())
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS system path check")
+    def test_rejects_macos_system_root(self):
+        with self.assertRaises(ValueError):
+            validate_root(Path("/System"))
+
+    def test_rejects_macos_user_library_when_running_on_other_platform(self):
+        home = self.root / "mac-home"
+        library_folder = home / "Library" / "Preferences"
+        library_folder.mkdir(parents=True)
+        with patch("filesystem_safety.sys.platform", "darwin"), patch.object(Path, "home", return_value=home):
+            with self.assertRaises(ValueError):
+                validate_root(library_folder)
 
 
 if __name__ == "__main__":

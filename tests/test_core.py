@@ -8,7 +8,7 @@ import sqlite3
 import threading
 from pathlib import Path
 
-from tandao_file_agent import CATEGORIES, REMOVED_FOLDER, Journal, OperationCancelled, ScanCancelled, classify_with_local_ollama, duplicate_removals, execute, move_no_replace, scan, sha256_file, undo_batch, undo_last, validate_root
+from tandao_file_agent import CATEGORIES, REMOVED_FOLDER, Journal, OperationCancelled, ScanCancelled, app_data_directory, classify_with_local_ollama, duplicate_removals, execute, move_no_replace, open_folder_in_file_manager, scan, sha256_file, undo_batch, undo_last, validate_root
 
 
 class FileAgentTests(unittest.TestCase):
@@ -23,6 +23,19 @@ class FileAgentTests(unittest.TestCase):
     def tearDown(self):
         self.journal.close()
         self.tmp.cleanup()
+
+    def test_macos_app_data_uses_application_support(self):
+        home = Path("/Users/example")
+        self.assertEqual(
+            app_data_directory("darwin", home, {}),
+            home / "Library" / "Application Support" / "TandaoFileIntelligence",
+        )
+
+    def test_macos_opens_selected_folder_in_finder(self):
+        folder = Path("/Users/example/Downloads")
+        with patch("tandao_file_agent.subprocess.Popen") as popen:
+            open_folder_in_file_manager(folder, "darwin")
+        popen.assert_called_once_with(["open", str(folder)])
 
     def test_classifies_and_plans_without_moving(self):
         source = self.root / "paper.pdf"

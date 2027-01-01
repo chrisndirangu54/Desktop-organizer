@@ -1,0 +1,41 @@
+Tandao File Intelligence — macOS 11 or newer
+============================================
+
+DOWNLOAD
+Choose the DMG for your Mac processor from the latest release:
+
+Apple silicon (M1 or newer):
+https://github.com/chrisndirangu54/Desktop-organizer/releases/latest/download/TandaoFileIntelligence-macOS-arm64.dmg
+
+Intel Mac:
+https://github.com/chrisndirangu54/Desktop-organizer/releases/latest/download/TandaoFileIntelligence-macOS-x86_64.dmg
+
+INSTALL
+1. Open the downloaded DMG.
+2. Drag Tandao File Intelligence to Applications.
+3. Eject the mounted DMG, then open the app from Applications.
+
+Python is not required for the packaged app. The DMGs are not signed or
+notarized; macOS may show a security warning. Do not disable Gatekeeper.
+A signed and notarized release requires Apple Developer credentials.
+
+SAFETY
+- Choose a specific working folder, not a filesystem root or macOS system
+  folder.
+- The application does not delete files. Proposed moves require your review
+  and explicit approval.
+- The app stores its operation history at:
+  ~/Library/Application Support/TandaoFileIntelligence/history.sqlite3
+- File contents are not uploaded to a cloud service. Optional local AI sends
+  eligible text only to Ollama on this Mac.
+
+RUN FROM SOURCE (OPTIONAL)
+Install Python 3.10 or newer with Tkinter, then from the extracted source
+folder run:
+
+   python3 tandao_file_agent.py
+
+Python from python.org includes Tcl/Tk support.
+
+PROJECT
+https://github.com/chrisndirangu54/Desktop-organizer
