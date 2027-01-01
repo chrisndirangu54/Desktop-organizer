@@ -23,6 +23,11 @@ class OrganizeUiTests(unittest.TestCase):
         db = patch.object(agent, "DB_PATH", Path(self.tmp.name) / "history.sqlite3")
         db.start()
         self.addCleanup(db.stop)
+        # An unexpected dialog would block the run for ever, so make it fail instead.
+        for name in ("askyesno", "showerror", "showwarning", "showinfo"):
+            dialog = patch.object(agent.messagebox, name, side_effect=AssertionError(f"Unexpected {name}"))
+            dialog.start()
+            self.addCleanup(dialog.stop)
         try:
             self.app = agent.App()
         except tk.TclError as exc:
@@ -107,6 +112,38 @@ class OrganizeUiTests(unittest.TestCase):
         self.assertTrue((self.root / "Documents" / "later.pdf").exists())
         self.assertEqual(self.app.stats_label.cget("text"), "Put back 4 files.")
         self.assertEqual(str(self.app.history_undo_button.cget("state")), "disabled")
+
+    def test_remove_duplicates_then_put_them_back_from_history(self):
+        self.app.open_folder(self.root)
+        self.settle()
+        button = self.app.duplicates_button
+        self.assertEqual(button.cget("text"), "Remove 1 duplicate")
+        rows = {self.app.table.item(i, "text"): i for i in self.app.table.get_children()}
+        self.app.table.selection_set((rows["a.pdf"],))
+        self.app.update()
+        self.assertEqual(str(button.cget("state")), "disabled")
+        self.app.table.selection_set(())
+        self.app.update()
+        with patch.object(agent.messagebox, "askyesno", return_value=True):
+            button.invoke()
+            self.settle()
+            self.assertIn("Removed 1 duplicate.", self.app.stats_label.cget("text"))
+            self.assertFalse(button.winfo_manager())
+            self.assertEqual(len(list((self.root / agent.REMOVED_FOLDER).iterdir())), 1)
+            status = self.app.history_tree.item(self.app.history_entries[0].batch, "values")[3]
+            self.assertEqual(status, "Duplicates removed")
+            self.app.history_undo_button.invoke()
+            self.settle()
+        self.assertTrue((self.root / "copy1.txt").exists())
+        self.assertTrue((self.root / "copy2.txt").exists())
+
+    def test_list_is_grouped_by_type(self):
+        for name in ("z.mp3", "a.zip", "b.xyz", "0.mp3"):
+            (self.root / name).write_text(name, encoding="utf-8")
+        self.app.open_folder(self.root)
+        self.settle()
+        groups = [self.app.table.item(i, "values")[1] for i in self.app.table.get_children()]
+        self.assertEqual(groups, ["Documents"] * 4 + ["Audio"] * 2 + ["Archives", "Other"])
 
     def test_organize_then_undo(self):
         self.app.include_subfolders.set(True)

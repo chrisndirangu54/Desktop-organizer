@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>File organizer for Windows, with undo | Tandao File Intelligence</title>
-<meta name="description" content="Sort a messy Downloads folder into nine tidy folders. Tandao File Intelligence previews every move, never deletes a file, and can undo any organize. Free for Windows 10 and 11.">
+<meta name="description" content="Sort a messy Downloads folder into tidy folders and clear out duplicates. Tandao File Intelligence previews every move, never deletes a file, and can undo it all. Free for Windows 10 and 11.">
 <link rel="canonical" href="%VITE_SITE_URL%/">
 <meta name="theme-color" content="#07110D">
 <meta name="robots" content="index, follow, max-image-preview:large">
@@ -102,17 +102,17 @@
       <h2 class="words">See every move before it happens</h2>
       <p>Choose a folder and the app shows where each file would go. Nothing moves until you press Organize and confirm.</p>
     </div>
-    <img class="shot" src="/src/img/app.webp" width="1618" height="930" loading="lazy" decoding="async" alt="The app listing files with their current location and destination folder, above a button that reads Organize 13 files">
+    <img class="shot" src="/src/img/app.webp" width="1618" height="930" loading="lazy" decoding="async" alt="The app listing files with their current location and destination folder, above a button that reads Organize 14 files">
     <ul class="notes">
       <li><h3>Do it all, or just some</h3><p>Organize everything, one category, or only the files you select. The button always says how many.</p></li>
-      <li><h3>Spot duplicates</h3><p>Exact copies are labelled, even when their names differ. They’re kept, never deleted.</p></li>
+      <li><h3>Clear out duplicates</h3><p>One copy stays and the extras move to a “Removed duplicates” folder. Put them back whenever you like.</p></li>
       <li><h3>Find things again</h3><p>Search by name, type or size, and see files that look related.</p></li>
     </ul>
   </section>
 
   <section class="cabinet" aria-labelledby="cabinet-title">
-    <h2 class="words" id="cabinet-title">Nine folders, over 60 file types</h2>
-    <p class="lede">Anything it doesn’t recognise is left exactly where it is.</p>
+    <h2 class="words" id="cabinet-title">Every file type has a folder</h2>
+    <p class="lede">It knows over 140 types, and the rest go in Other. Shortcuts, hidden files and unfinished downloads stay put.</p>
     <ul class="rail">
       <li style="--c:#2F5D8C"><h3>Documents</h3><p>{{icon:file-text}} PDF, Word, text, Markdown</p></li>
       <li style="--c:#4B6B1F"><h3>Spreadsheets</h3><p>{{icon:table-2}} Excel, CSV, OpenDocument</p></li>
@@ -123,6 +123,7 @@
       <li style="--c:#0E6B78"><h3>Audio</h3><p>{{icon:music}} MP3, WAV, FLAC, M4A</p></li>
       <li style="--c:#6B5433"><h3>Archives</h3><p>{{icon:archive}} ZIP, 7Z, RAR, TAR</p></li>
       <li style="--c:#3D4457"><h3>Code</h3><p>{{icon:code}} Python, JavaScript, HTML, JSON</p></li>
+      <li style="--c:#75600F"><h3>Other</h3><p>{{icon:shapes}} Installers, and any type the app doesn’t know</p></li>
     </ul>
   </section>
 
@@ -155,7 +156,7 @@
   <section class="questions" id="questions">
     <h2 class="words">Questions</h2>
     <div>
-      <details><summary>Can I put my files back after organizing?</summary><p>Yes. Open the History tab, select any organize and choose “Undo this organize”. Edits you’ve made since then are kept.</p></details>
+      <details><summary>Can I put my files back after organizing?</summary><p>Yes. Open the History tab, select any organize or duplicate removal and choose “Put files back”. Edits you’ve made since then are kept.</p></details>
       <details><summary>Is it safe to use on my Downloads folder?</summary><p>Yes, that’s what it’s for. Only loose files are moved, and files in subfolders stay where they are. Windows system folders and whole drives can’t be chosen.</p></details>
       <details><summary>Why isn’t there an installer?</summary><p>The app is shared as source code, so you can read exactly what it does before running it. That’s also why it needs Python.</p></details>
       <details><summary>Does it use AI?</summary><p>Not by default. Files are sorted by type. If you install Ollama, you can let a model on your own PC sort small text files by what they say.</p></details>

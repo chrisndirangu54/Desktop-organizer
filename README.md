@@ -6,8 +6,8 @@ A local-first Windows desktop organiser that scans a folder, proposes category-b
 
 - Windows 10/11 desktop interface using Python and Tkinter.
 - Scans loose files in the chosen folder; including subfolders is opt-in. Directory symlinks are never followed.
-- Deterministic file classification by extension: documents, spreadsheets, presentations, images, 3D models, video, audio, archives and code.
-- SHA-256 exact-duplicate detection. Duplicates are labelled and organized like any other file; none are deleted.
+- Deterministic file classification by extension: documents, spreadsheets, presentations, images, 3D models, video, audio, archives and code. Any other type goes to an **Other** folder, and the list is grouped by type.
+- SHA-256 exact-duplicate detection, with reversible removal: one copy always stays and the extras move to a **Removed duplicates** folder. Nothing is deleted.
 - Preview list before any file operation.
 - One **Organize** button that moves selected files, one category, or every listed file after confirmation.
 - Background file-move and undo workers with per-file progress.
@@ -15,7 +15,7 @@ A local-first Windows desktop organiser that scans a folder, proposes category-b
 - Inspectable relationship groups with member-file metadata and evidence explanations.
 - Read-only relationship hints and evidence-based folder suggestions.
 - Cooperative cancellation between files; each individual file operation completes atomically.
-- SQLite operation journal with a **History** tab that lists every organize and can undo any of them.
+- SQLite operation journal with a **History** tab that lists every organize and duplicate removal and can undo any of them.
 - No file deletion, cloud inference, or automatic startup. Optional AI uses a local Ollama service on loopback only.
 
 ## Requirements
@@ -33,7 +33,7 @@ py -3 -m venv .venv
 py tandao_file_agent.py
 ```
 
-Select **Choose folder** and pick a subfolder. The app scans it straight away and shows where each file would go; scanning never moves anything. Select **Organize** to move every listed file, click a category folder to organize only that category, or select individual rows first. The button always states how many files it will move, and asks for confirmation. Exact duplicates are labelled in the list and move with everything else; the app never deletes a copy. Files whose name is already used in the destination never move. Files inside subfolders are left alone unless you turn on **Also move files out of subfolders** under **Options**; leave it off for folders that contain projects or apps. The **History** tab lists every organize with its date, folder and files; select one and choose **Undo this organize** to put back just those files, even if you have organized again since. **Undo last organize** restores the most recent recorded batch if the original paths are available.
+Select **Choose folder** and pick a subfolder. The app scans it straight away and shows where each file would go; scanning never moves anything. Select **Organize** to move every listed file, click a category folder to organize only that category, or select individual rows first. The button always states how many files it will move, and asks for confirmation. Exact duplicates are labelled in the list. **Remove duplicates** keeps one copy of each and moves the extras to a **Removed duplicates** folder inside the folder you chose; if you skip it, copies are organized with everything else. Removing duplicates doesn't free disk space until you delete that folder yourself. Files whose name is already used in the destination never move. Files inside subfolders are left alone unless you turn on **Also move files out of subfolders** under **Options**; leave it off for folders that contain projects or apps. The **History** tab lists every organize and every duplicate removal with its date, folder and files; select one and choose **Put files back** to restore just those files, even if you have organized again since. **Undo last** restores the most recent recorded batch if the original paths are available.
 
 ## Optional local semantic classification
 
@@ -89,8 +89,8 @@ The application bundle is written to `dist/TandaoFileIntelligence/`. Unsigned th
 - Moves require same-volume hard-link support. A successful operation is recorded in a local SQLite journal; journal failures trigger a best-effort rollback.
 - Undo refuses to overwrite an occupied original path.
 - Move and undo batches run in background workers with per-file progress. Cancellation is observed between files; move-time hashing also checks cancellation between chunks. The current atomic move or restore is allowed to finish before cancellation takes effect. The interface blocks conflicting scans and operations while a batch is running, and refreshes the preview afterward.
-- Exact duplicates are labelled and moved under their own names. They are never merged or deleted.
-- Unknown extensions are left untouched.
+- Removing duplicates only moves files. Just before each extra copy moves, the kept copy is hashed again; if it has changed or gone, the extra stays where it is. Empty files and files over 128 MiB are never treated as duplicates.
+- Some files always stay put: unfinished downloads, hidden, system and dot files, Office lock files, shortcuts, and `.gltf` scenes with their `.bin` data. Unknown types also stay if they sit beside a `.dll` or inside a subfolder, because they probably belong to an app or project.
 - Hashing is currently limited to files no larger than 128 MiB to bound scan cost. SHA-256 is computed in 1 MiB chunks, with cancellation checks between chunks.
 - Recursive scanning runs on a background worker, reports live file-count progress, and supports cooperative cancellation between files and between SHA-256 chunks. A cancelled scan discards its partial results. An in-flight local Ollama request remains bounded by its 8-second timeout and is not forcibly interrupted; cancellation is observed when that request returns.
 - Classification defaults to deterministic extension-based rules, with optional confidence-gated semantic classification through local Ollama for eligible text files. The metadata-intelligence module powers the **Find files** tab. Build or refresh an index for the selected root, search filenames and paths with an optional extension filter, inspect shared-name and near-time relationship hints, and review folder suggestions. Indexing reads filesystem metadata only and never opens file contents. Results are held in memory for the current app session; no content index is created. Relationship and folder suggestions are advisory and never trigger file operations. The UI caps rendered search results at 500 rows while retaining the full match count. System-tray operation, background watching, and administrator policy management are not yet included.
