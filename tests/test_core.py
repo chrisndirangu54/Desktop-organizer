@@ -2,12 +2,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import io
+import os
 import json
 import sqlite3
 import threading
 from pathlib import Path
 
-from tandao_file_agent import Journal, OperationCancelled, ScanCancelled, classify_with_local_ollama, execute, move_no_replace, scan, sha256_file, undo_batch, undo_last, validate_root
+from tandao_file_agent import CATEGORIES, REMOVED_FOLDER, Journal, OperationCancelled, ScanCancelled, classify_with_local_ollama, duplicate_removals, execute, move_no_replace, scan, sha256_file, undo_batch, undo_last, validate_root
 
 
 class FileAgentTests(unittest.TestCase):
@@ -339,12 +340,96 @@ class FileAgentTests(unittest.TestCase):
         plan, _, _ = scan(self.root, recursive=False)
         self.assertEqual([c.source.name for c in plan], ["loose.py"])
 
-    def test_unknown_files_are_not_moved(self):
-        source = self.root / "opaque.bin"
-        source.write_bytes(b"data")
-        plan, _, _ = scan(self.root)
-        self.assertEqual(plan, [])
-        self.assertTrue(source.exists())
+    def plan_names(self, **options):
+        return {c.source.name: c.destination.parent.name for c in scan(self.root, **options)[0]}
+
+    def test_every_type_gets_a_folder_and_unknown_ones_go_to_other(self):
+        for name in ("opaque.bin", "setup.exe", "no extension", "photo.HEIC", "book.epub", "disk.iso"):
+            (self.root / name).write_bytes(name.encode())
+        self.assertEqual(self.plan_names(), {
+            "opaque.bin": "Other", "setup.exe": "Other", "no extension": "Other",
+            "photo.HEIC": "Images", "book.epub": "Documents", "disk.iso": "Archives",
+        })
+
+    def test_no_extension_belongs_to_two_categories(self):
+        every = [ext for group in CATEGORIES.values() for ext in group]
+        self.assertEqual(len(every), len(set(every)))
+
+    def test_fragile_files_stay_put(self):
+        for name in ("movie.mp4.crdownload", "App.lnk", ".env", "~$deck.pptx", "scene.gltf", "scene.bin", "tool.exe", "tool.dll"):
+            (self.root / name).write_bytes(name.encode())
+        hidden = self.root / "desktop.ini"
+        hidden.write_bytes(b"x")
+        if os.name == "nt":
+            import ctypes
+            ctypes.windll.kernel32.SetFileAttributesW(str(hidden), 2)
+        else:
+            hidden.unlink()
+        self.assertEqual(self.plan_names(), {})
+
+    def test_unknown_files_in_subfolders_are_left_even_when_included(self):
+        (self.root / "app").mkdir()
+        (self.root / "app" / "data.pak").write_bytes(b"1")
+        (self.root / "app" / "manual.pdf").write_bytes(b"2")
+        self.assertEqual(self.plan_names(recursive=True), {"manual.pdf": "Documents"})
+
+    def remove_duplicates(self, **options):
+        return execute(duplicate_removals(scan(self.root, **options)[0], self.root), self.root, self.journal)
+
+    def test_removing_duplicates_keeps_one_copy_and_undo_restores_the_rest(self):
+        names = ("report (1).pdf", "report - Copy.pdf", "report.pdf")
+        for name in names:
+            (self.root / name).write_bytes(b"same")
+        (self.root / "other.pdf").write_bytes(b"different")
+        self.assertEqual(self.remove_duplicates(), (2, []))
+        aside = self.root / REMOVED_FOLDER
+        self.assertTrue((self.root / "report.pdf").exists())
+        self.assertTrue((self.root / "other.pdf").exists())
+        self.assertEqual(sorted(p.name for p in aside.iterdir()), ["report (1).pdf", "report - Copy.pdf"])
+        entry, = self.journal.history()
+        self.assertTrue(entry.duplicates)
+        self.assertEqual(entry.root, self.canonical_root)
+        self.assertEqual(undo_batch(self.journal, self.root, entry.batch), (2, []))
+        for name in names:
+            self.assertEqual((self.root / name).read_bytes(), b"same")
+
+    def test_copy_already_in_its_folder_is_the_one_kept(self):
+        (self.root / "Documents").mkdir()
+        (self.root / "Documents" / "bill.pdf").write_bytes(b"same")
+        (self.root / "bill.pdf").write_bytes(b"same")
+        plan, _, _ = scan(self.root, recursive=False)
+        self.assertTrue(plan[0].conflict)
+        self.assertEqual(plan[0].duplicate_of, self.canonical_root / "Documents" / "bill.pdf")
+        self.assertEqual(self.remove_duplicates(recursive=False), (1, []))
+        self.assertTrue((self.root / "Documents" / "bill.pdf").exists())
+        self.assertTrue((self.root / REMOVED_FOLDER / "bill.pdf").exists())
+
+    def test_last_copy_is_never_removed_if_the_kept_one_changes_or_goes(self):
+        for change in (lambda p: p.unlink(), lambda p: p.write_bytes(b"edit")):
+            with self.subTest():
+                keep, extra = self.root / "a.pdf", self.root / "a (1).pdf"
+                keep.write_bytes(b"same")
+                extra.write_bytes(b"same")
+                moves = duplicate_removals(scan(self.root)[0], self.root)
+                change(keep)
+                moved, errors = execute(moves, self.root, self.journal)
+                self.assertEqual(moved, 0)
+                self.assertIn("so this one was kept", errors[0])
+                self.assertEqual(extra.read_bytes(), b"same")
+
+    def test_removed_copies_get_free_names_and_are_not_scanned_again(self):
+        for folder in ("x", "y", "z"):
+            (self.root / folder).mkdir()
+            (self.root / folder / "same.pdf").write_bytes(b"same")
+        self.assertEqual(self.remove_duplicates(recursive=True), (2, []))
+        self.assertEqual(sorted(p.name for p in (self.root / REMOVED_FOLDER).iterdir()), ["same (2).pdf", "same.pdf"])
+        plan, _, _ = scan(self.root, recursive=True)
+        self.assertEqual([c.duplicate_of for c in plan], [None])
+
+    def test_empty_files_are_not_duplicates(self):
+        (self.root / "a.txt").touch()
+        (self.root / "b.txt").touch()
+        self.assertEqual(duplicate_removals(scan(self.root)[0], self.root), [])
 
     def test_protected_folder_name_is_rejected(self):
         protected = self.root / "Windows"

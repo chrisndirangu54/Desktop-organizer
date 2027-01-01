@@ -16,6 +16,8 @@ Archives
 Archives/disabled
 Code
 Code/disabled
+Other
+Other/disabled
 choose
 choose/disabled
 scan
@@ -32,6 +34,8 @@ history
 history/disabled
 cancel
 cancel/disabled
+duplicates
+duplicates/disabled
 organize/white
 choose/white
 undo/white

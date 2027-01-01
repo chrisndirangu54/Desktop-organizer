@@ -29,6 +29,7 @@ CATEGORY_COLORS = {
     "Audio": "#0E6B78",
     "Archives": "#6B5433",
     "Code": "#3D4457",
+    "Other": "#75600F",
 }
 
 ASSETS = Path(__file__).resolve().parent / "assets"
@@ -340,13 +341,14 @@ class FolderRail(tk.Canvas):
                 (f for f in (self._label_font, self._small_font) if f.measure(name) <= room),
                 self._tiny_font,
             )
-            tab_right = min(right - px(10), left + px(20) + label_font.measure(name))
+            pad = px(6) if label_font is self._tiny_font else px(9)
+            tab_right = min(right - px(8), left + pad + px(11) + label_font.measure(name))
             self.create_polygon(
                 left, body_top, left, tab_top, tab_right, tab_top, tab_right + px(8), body_top,
                 fill=color,
             )
             self.create_text(
-                left + px(9), (tab_top + body_top) // 2, text=name, anchor="w",
+                left + pad, (tab_top + body_top) // 2, text=name, anchor="w",
                 fill=SHEET, font=label_font,
             )
             if count is not None:

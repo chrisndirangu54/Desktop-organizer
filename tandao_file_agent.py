@@ -5,7 +5,9 @@ import hashlib
 import queue
 import threading
 import os
+import re
 import sqlite3
+import stat
 import sys
 import time
 import json
@@ -22,19 +24,30 @@ from ui_theme import AMBER, SURFACE, FolderRail, apply_theme, category_icons, en
 APP_NAME = "Tandao File Intelligence"
 APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TandaoFileIntelligence"
 DB_PATH = APP_DIR / "history.sqlite3"
+OTHER = "Other"
 CATEGORIES = {
-    "Documents": {".pdf", ".doc", ".docx", ".odt", ".rtf", ".txt", ".md"},
-    "Spreadsheets": {".xls", ".xlsx", ".csv", ".ods"},
-    "Presentations": {".ppt", ".pptx", ".odp"},
-    "Images": {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".svg"},
+    "Documents": {".pdf", ".doc", ".docx", ".docm", ".dot", ".dotx", ".odt", ".rtf", ".txt", ".md", ".tex", ".log",
+                  ".pages", ".wps", ".xps", ".epub", ".mobi", ".azw3", ".eml", ".msg"},
+    "Spreadsheets": {".xls", ".xlsx", ".xlsm", ".xlsb", ".xltx", ".csv", ".tsv", ".ods", ".numbers"},
+    "Presentations": {".ppt", ".pptx", ".pptm", ".pps", ".ppsx", ".potx", ".odp"},
+    "Images": {".png", ".jpg", ".jpeg", ".jfif", ".gif", ".bmp", ".webp", ".avif", ".heic", ".heif", ".tif", ".tiff",
+               ".svg", ".ico", ".psd", ".ai", ".eps", ".xcf", ".raw", ".dng", ".cr2", ".cr3", ".nef", ".arw"},
     # .gltf is left out: it stops opening once separated from its .bin and textures.
     "3D models": {".glb", ".stl", ".obj", ".mtl", ".3mf", ".fbx", ".blend", ".ply", ".3ds", ".dae",
                   ".usdz", ".step", ".stp", ".iges", ".igs", ".skp", ".f3d", ".sldprt"},
-    "Video": {".mp4", ".mov", ".mkv", ".avi", ".webm"},
-    "Audio": {".mp3", ".wav", ".flac", ".m4a", ".ogg"},
-    "Archives": {".zip", ".7z", ".rar", ".tar", ".gz"},
-    "Code": {".py", ".js", ".ts", ".tsx", ".jsx", ".html", ".css", ".java", ".c", ".cpp", ".go", ".rs", ".json", ".yml", ".yaml"},
+    "Video": {".mp4", ".m4v", ".mov", ".mkv", ".avi", ".webm", ".wmv", ".flv", ".mpg", ".mpeg", ".3gp", ".mts"},
+    "Audio": {".mp3", ".wav", ".flac", ".m4a", ".ogg", ".opus", ".aac", ".wma", ".aiff", ".aif", ".amr", ".mid", ".midi"},
+    "Archives": {".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".cab", ".iso"},
+    "Code": {".py", ".ipynb", ".js", ".ts", ".tsx", ".jsx", ".html", ".htm", ".css", ".scss", ".java", ".kt", ".swift",
+             ".c", ".h", ".cpp", ".hpp", ".cs", ".go", ".rs", ".php", ".rb", ".sh", ".ps1", ".bat", ".sql",
+             ".json", ".xml", ".yml", ".yaml", ".toml"},
+    # Every type not listed above.
+    OTHER: set(),
 }
+REMOVED_FOLDER = "Removed duplicates"
+# Downloads still in progress, and shortcuts, which only make sense where they were put.
+STAY_SUFFIXES = {".crdownload", ".part", ".partial", ".download", ".opdownload", ".tmp", ".lnk", ".gltf"}
+MAX_HASH_BYTES = 128 * 1024 * 1024
 
 @dataclass(frozen=True)
 class Candidate:
@@ -48,6 +61,8 @@ class Candidate:
     classification_source: str = "extension"
     confidence: float = 1.0
     conflict: bool = False
+    # For an extra copy, the identical file that stays.
+    duplicate_of: Path | None = None
 
     @property
     def movable(self) -> bool:
@@ -65,7 +80,21 @@ def category_for(path: Path) -> str:
     for category, extensions in CATEGORIES.items():
         if ext in extensions:
             return category
-    return "Other"
+    return OTHER
+
+def _stays_put(path: Path, st: os.stat_result, category: str, siblings: set[str], loose: bool) -> bool:
+    """True for files that would break, or surprise people, if they moved.
+
+    ``siblings`` holds the lower-case extensions found in the same folder.
+    """
+    suffix = path.suffix.lower()
+    hidden = getattr(st, "st_file_attributes", 0) & (stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM)
+    if hidden or path.name.startswith((".", "~$")) or suffix in STAY_SUFFIXES:
+        return True
+    if suffix == ".bin" and ".gltf" in siblings:
+        return True
+    # Unrecognised files inside subfolders, or beside a program's DLLs, belong to whatever is there.
+    return category == OTHER and (not loose or ".dll" in siblings)
 
 def sha256_file(path: Path, chunk_size: int = 1024 * 1024, cancel_event=None, progress=None) -> str:
     """Hash a file in bounded chunks, optionally supporting cooperative cancellation.
@@ -103,19 +132,19 @@ def classify_with_local_ollama(path: Path, model: str, timeout: float = 8.0):
     if path.suffix.lower() not in TEXT_AI_SUFFIXES or path.is_symlink():
         return None
     try:
-        stat = path.stat(follow_symlinks=False)
-        if not path.is_file() or stat.st_size > MAX_AI_TEXT_BYTES:
+        before = path.stat(follow_symlinks=False)
+        if not path.is_file() or before.st_size > MAX_AI_TEXT_BYTES:
             return None
         with path.open("r", encoding="utf-8-sig") as stream:
             content = stream.read(MAX_AI_TEXT_BYTES + 1)
         after = path.stat(follow_symlinks=False)
-        if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns):
+        if (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) != (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns):
             return None
         if len(content.encode("utf-8")) > MAX_AI_TEXT_BYTES:
             return None
     except (OSError, UnicodeError):
         return None
-    allowed = sorted(CATEGORIES)
+    allowed = sorted(set(CATEGORIES) - {OTHER})
     prompt = (
         "Classify this file into exactly one category from " + json.dumps(allowed)
         + '. Return JSON only: {"category": string, "confidence": number}. '
@@ -134,7 +163,7 @@ def classify_with_local_ollama(path: Path, model: str, timeout: float = 8.0):
         parsed = json.loads(result.get("response", ""))
         category = parsed.get("category")
         confidence = float(parsed.get("confidence", 0))
-        if category not in CATEGORIES or not 0 <= confidence <= 1:
+        if category not in allowed or not 0 <= confidence <= 1:
             return None
         if confidence < AI_CONFIDENCE_THRESHOLD:
             return None
@@ -155,9 +184,9 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
     """
     root = validate_root(root)
     candidates: list[Candidate] = []
-    hashes: dict[str, str] = {}
+    # Identical files by digest: (path, modified time, already in its category folder).
+    copies: dict[str, list[tuple[Path, int, bool]]] = {}
     fingerprints: dict[str, str] = {}
-    duplicate_paths: set[str] = set()
     totals: dict[str, int] = {}
     bytes_total = 0
     ai_classified_count = 0
@@ -179,6 +208,9 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
             dirs[:] = [d for d in dirs if not (base / d).is_symlink() and d.lower() not in PROTECTED_NAMES]
             if not recursive:
                 dirs[:] = []
+            elif base == root:
+                dirs[:] = [d for d in dirs if d.lower() != REMOVED_FOLDER.lower()]
+            siblings = {os.path.splitext(name)[1].lower() for name in files}
             for name in files:
                 if cancel_event is not None and cancel_event.is_set():
                     raise ScanCancelled()
@@ -203,10 +235,10 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
                             classification_source = "local AI"
                     totals[cat] = totals.get(cat, 0) + 1
                     bytes_total += st.st_size
-                    if cat == "Other":
+                    if _stays_put(src, st, cat, siblings, base == root):
                         continue
                     digest = None
-                    if st.st_size <= 128 * 1024 * 1024:
+                    if st.st_size <= MAX_HASH_BYTES:
                         if index is not None:
                             cached = index.execute(
                                 "SELECT sha256 FROM scan_index WHERE root=? AND path=? AND device=? AND inode=? AND size=? AND mtime_ns=?",
@@ -217,11 +249,9 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
                         if digest is None:
                             digest = sha256_file(src, cancel_event=cancel_event)
                         fingerprints[str(src)] = digest
-                        if digest in hashes:
-                            duplicate_paths.add(str(src))
-                            duplicate_paths.add(hashes[digest])
-                        else:
-                            hashes[digest] = str(src)
+                        # Empty files are all "identical" without being copies of anything.
+                        if st.st_size:
+                            copies.setdefault(digest, []).append((src, st.st_mtime_ns, src.parent == root / cat))
                         if index is not None:
                             index.execute(
                                 """INSERT INTO scan_index(root,path,device,inode,size,mtime_ns,sha256,last_seen)
@@ -237,6 +267,8 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
                     candidates.append(Candidate(src, dest, st.st_size, st.st_mtime_ns, getattr(st, "st_ino", 0), classification_source=classification_source, confidence=confidence))
                 except (OSError, PermissionError):
                     continue
+        if not recursive:
+            _add_sorted_copies(root, candidates, copies, cancel_event)
         if index is not None:
             index.commit()
             # Bound stale metadata growth without touching files or other roots.
@@ -245,10 +277,14 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
     finally:
         if index is not None:
             index.close()
+    keepers: dict[str, Path] = {}
+    for digest, found in copies.items():
+        if len(found) > 1:
+            keepers[digest] = min(found, key=lambda entry: _keep_order(root, *entry))[0]
     result = []
     claimed: set[str] = set()
     for c in candidates:
-        duplicate = str(c.source) in duplicate_paths
+        keeper = keepers.get(fingerprints.get(str(c.source)))
         # Moves never overwrite, so flag taken names in the preview instead of
         # letting them fail one by one. Windows names are case-insensitive.
         key = str(c.destination).lower()
@@ -256,9 +292,60 @@ def scan(root: Path, local_ai_model: str | None = None, index_path: Path | None 
         if not conflict:
             claimed.add(key)
         result.append(replace(
-            c, duplicate=duplicate, fingerprint=fingerprints.get(str(c.source)), conflict=conflict,
+            c, duplicate=keeper is not None, fingerprint=fingerprints.get(str(c.source)), conflict=conflict,
+            duplicate_of=keeper if keeper != c.source else None,
         ))
     return result, totals, bytes_total
+
+
+def _add_sorted_copies(root: Path, candidates: list[Candidate], copies, cancel_event) -> None:
+    """Find loose files that are already in a category folder, hashing only same-size files."""
+    sizes = {c.size for c in candidates if 0 < c.size <= MAX_HASH_BYTES}
+    for category in CATEGORIES:
+        folder = root / category
+        if not sizes or not folder.is_dir() or folder.is_symlink():
+            continue
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                st = entry.stat(follow_symlinks=False)
+                if st.st_size not in sizes:
+                    continue
+                found = copies.get(sha256_file(Path(entry.path), cancel_event=cancel_event))
+            except OSError:
+                continue
+            if found is not None:
+                found.append((Path(entry.path), st.st_mtime_ns, True))
+
+
+_COPY_NAME = re.compile(r"( \(\d+\)| - copy( \(\d+\))?)$|^copy of ", re.IGNORECASE)
+
+
+def _keep_order(root: Path, path: Path, mtime_ns: int, is_sorted: bool):
+    """Sort key for choosing which identical file stays: filed, plainly named, oldest."""
+    return (not is_sorted, path.parent == root, bool(_COPY_NAME.search(path.stem)), mtime_ns, str(path).lower())
+
+
+def duplicate_removals(candidates: list[Candidate], root: Path) -> list[Candidate]:
+    """Plan moving extra copies into the removed-duplicates folder, one free name each."""
+    folder = validate_root(root) / REMOVED_FOLDER
+    taken: set[str] = set()
+    moves = []
+    for c in candidates:
+        if c.duplicate_of is None:
+            continue
+        target, number = folder / c.source.name, 2
+        while str(target).lower() in taken or os.path.lexists(target):
+            target = folder / f"{c.source.stem} ({number}){c.source.suffix}"
+            number += 1
+        taken.add(str(target).lower())
+        moves.append(replace(c, destination=target, conflict=False))
+    return moves
 
 @dataclass(frozen=True)
 class HistoryEntry:
@@ -267,6 +354,7 @@ class HistoryEntry:
     total: int
     undone: int
     root: Path
+    duplicates: bool = False
 
     @property
     def remaining(self) -> int:
@@ -304,9 +392,10 @@ class Journal:
             """SELECT batch, MIN(created), COUNT(*), SUM(undone), MIN(destination)
             FROM operations WHERE status='moved' GROUP BY batch ORDER BY MIN(id) DESC""",
         ).fetchall()
-        # Destinations are always <organized folder>/<category>/<name>.
+        # Destinations are always <organized folder>/<category or removed folder>/<name>.
         return [
-            HistoryEntry(batch, created, total, undone, Path(destination).parent.parent)
+            HistoryEntry(batch, created, total, undone, Path(destination).parent.parent,
+                         duplicates=Path(destination).parent.name == REMOVED_FOLDER)
             for batch, created, total, undone, destination in rows
         ]
 
@@ -360,6 +449,15 @@ class OperationCancelled(Exception):
         self.processed = processed
 
 
+def _check_kept_copy(c: Candidate, root: Path, cancel_event) -> None:
+    """Refuse to set a file aside unless its identical copy is still there right now."""
+    kept = c.duplicate_of
+    if kept is None or c.fingerprint is None or kept == c.source or not _is_within(kept, root):
+        raise ValueError("No other copy is known, so it was kept.")
+    if kept.is_symlink() or not kept.is_file() or sha256_file(kept, cancel_event=cancel_event) != c.fingerprint:
+        raise ValueError(f"The other copy, {kept.name}, changed or is gone, so this one was kept.")
+
+
 def execute(candidates: list[Candidate], root: Path, journal: Journal,
             progress=None, cancel_event=None) -> tuple[int, list[str]]:
     """Move approved candidates with per-file progress and safe cancellation.
@@ -388,6 +486,8 @@ def execute(candidates: list[Candidate], root: Path, journal: Journal,
                 raise ValueError("File changed since preview; rescan required.")
             if c.fingerprint and sha256_file(src, cancel_event=cancel_event) != c.fingerprint:
                 raise ValueError("File content changed since preview; rescan required.")
+            if dst.parent.name == REMOVED_FOLDER:
+                _check_kept_copy(c, root, cancel_event)
             if dst.exists():
                 raise FileExistsError(f"Destination already exists: {dst}")
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -466,7 +566,7 @@ class App(tk.Tk):
         width = min(self._px(1080), self.winfo_screenwidth() - self._px(40))
         height = min(self._px(720), self.winfo_screenheight() - self._px(100))
         self.geometry(f"{width}x{height}")
-        self.minsize(min(self._px(820), width), min(self._px(540), height))
+        self.minsize(min(self._px(880), width), min(self._px(540), height))
         self.root_dir: Path | None = None
         self.plan: list[Candidate] = []
         # The main-thread connection is kept separate from short-lived
@@ -567,6 +667,7 @@ class App(tk.Tk):
         for button, name in [
             (self.choose_button, "choose"), (self.scan_button, "scan"), (self.options_button, "options"),
             (self.organize_button, "organize"), (self.empty_button, "choose"), (self.undo_button, "undo"),
+            (self.duplicates_button, "duplicates"),
             (self.history_undo_button, "undo"), (self.cancel_button, "cancel"),
             (self.metadata_cancel_button, "cancel"), (self.metadata_index_button, "scan"),
             (self.metadata_open_button, "choose"), (self.inspect_relationship_button, "search"),
@@ -587,7 +688,7 @@ class App(tk.Tk):
         footer = ttk.Frame(parent)
         footer.pack(side="bottom", fill="x", pady=(px(10), 0))
         self.history_undo_button = ttk.Button(
-            footer, text="Undo this organize", style="Primary.TButton", command=self.undo_selected_history,
+            footer, text="Put files back", style="Primary.TButton", command=self.undo_selected_history,
         )
         self.history_undo_button.pack(side="right")
         self.history_label = ttk.Label(footer, text="")
@@ -608,7 +709,7 @@ class App(tk.Tk):
             return frame, tree
 
         frame, self.history_tree = add_tree([
-            ("when", "Organized on", 170, False), ("folder", "Folder", 360, True),
+            ("when", "When", 170, False), ("folder", "Folder", 360, True),
             ("files", "Files", 80, False), ("status", "Status", 180, False),
         ], 5)
         frame.pack(fill="x")
@@ -632,7 +733,7 @@ class App(tk.Tk):
         self.history_tree.delete(*self.history_tree.get_children())
         for entry in self.history_entries:
             if not entry.undone:
-                status = "Organized"
+                status = "Duplicates removed" if entry.duplicates else "Organized"
             elif entry.remaining:
                 status = f"{entry.undone:,} of {entry.total:,} put back"
             else:
@@ -657,7 +758,8 @@ class App(tk.Tk):
             rows = self.journal.batch_files(entry.batch)
             note = f" Showing the first {len(rows):,}." if entry.total > len(rows) else ""
             self.history_files_label.config(
-                text=f"{entry.total:,} {'file' if entry.total == 1 else 'files'} in this organize.{note}",
+                text=f"{entry.total:,} {'duplicate' if entry.duplicates else 'file'}{'' if entry.total == 1 else 's'} "
+                     f"{'removed' if entry.duplicates else 'in this organize'}.{note}",
             )
             for source, destination, undone in rows:
                 source, destination = Path(source), Path(destination)
@@ -669,7 +771,7 @@ class App(tk.Tk):
                 if undone:
                     status = "Put back"
                 elif destination.is_file():
-                    status = "Organized"
+                    status = "Set aside" if entry.duplicates else "Organized"
                 else:
                     status = "Moved or deleted since"
                 self.history_files_tree.insert(
@@ -688,7 +790,7 @@ class App(tk.Tk):
         elif remaining:
             text = f"{remaining:,} {'file' if remaining == 1 else 'files'} can be put back."
         else:
-            text = "Every file from this organize is back where it was."
+            text = "Every file is back where it was."
         self.history_label.config(text=text)
 
     def undo_selected_history(self):
@@ -700,7 +802,7 @@ class App(tk.Tk):
             return
         count = entry.remaining
         if messagebox.askyesno(
-            "Undo this organize",
+            "Put files back",
             f"Put {count:,} {'file' if count == 1 else 'files'} in {entry.root.name} back where "
             f"{'it was' if count == 1 else 'they were'}?\n\n"
             "Edits made since then are kept, and existing files are never overwritten.",
@@ -724,7 +826,8 @@ class App(tk.Tk):
         )
         self.organize_button.pack(side="right")
         self.cancel_button = ttk.Button(footer, text="Cancel", command=self.cancel_active)
-        self.undo_button = ttk.Button(footer, text="Undo last organize", command=self.undo)
+        self.undo_button = ttk.Button(footer, text="Undo last", command=self.undo)
+        self.duplicates_button = ttk.Button(footer, text="Remove duplicates", command=self.remove_duplicates)
         self.undo_button.pack(side="right", padx=px(10))
         self.stats_label = ttk.Label(footer, text="", style="Status.TLabel")
         self.stats_label.pack(side="left", fill="x", expand=True)
@@ -804,19 +907,24 @@ class App(tk.Tk):
 
     def _fill_table(self):
         self.table.delete(*self.table.get_children())
-        copies = {}
-        for item in self.plan:
-            if item.duplicate:
-                copies[item.fingerprint] = copies.get(item.fingerprint, 0) + 1
-        for index, item in enumerate(self.plan):
+        # Group by type, in the same order as the folders above, then by name.
+        order = {name: position for position, name in enumerate(CATEGORIES)}
+        rows = sorted(
+            enumerate(self.plan),
+            key=lambda row: (order[row[1].destination.parent.name], row[1].source.name.lower()),
+        )
+        for index, item in rows:
             category = item.destination.parent.name
             if self.rail.selected and category != self.rail.selected:
                 continue
-            if item.conflict:
+            if item.duplicate_of is not None:
+                note = f"Copy of {item.duplicate_of.name}"
+                if item.duplicate_of.name == item.source.name:
+                    note = f"Copy of the one in {item.duplicate_of.parent.name}"
+            elif item.conflict:
                 note = "Name already used there"
             elif item.duplicate:
-                count = copies[item.fingerprint]
-                note = f"Duplicate, {count:,} identical" if count > 1 else "Duplicate"
+                note = "Has copies"
             elif item.classification_source == "local AI":
                 note = f"Sorted by local AI ({item.confidence:.0%} sure)"
             else:
@@ -842,7 +950,7 @@ class App(tk.Tk):
         elif self.has_scanned:
             self._set_empty(
                 "Nothing to organize",
-                "No loose files of a recognised type were found. Files inside subfolders are left alone unless you change that in Options.",
+                "Every loose file is already sorted. Shortcuts, hidden files and unfinished downloads stay put, and so do files in subfolders unless you change that in Options.",
             )
         elif self.root_dir:
             self._set_empty("No preview yet", "Scan again to see where each file would go.")
@@ -853,16 +961,22 @@ class App(tk.Tk):
                 offer_choose=True,
             )
 
-    def _organize_targets(self):
-        """Selected rows win, then the chosen folder, then everything. Never files that must stay."""
+    def _scope(self):
+        """Selected rows win, then the chosen folder, then everything."""
         selected = self.table.selection()
         if selected:
-            items = [self.plan[int(iid)] for iid in selected]
-        elif self.rail.selected:
-            items = [c for c in self.plan if c.destination.parent.name == self.rail.selected]
-        else:
-            items = self.plan
-        return [c for c in items if c.movable]
+            return [self.plan[int(iid)] for iid in selected]
+        if self.rail.selected:
+            return [c for c in self.plan if c.destination.parent.name == self.rail.selected]
+        return self.plan
+
+    def _organize_targets(self):
+        """Files in scope that can move. Never files whose name is taken."""
+        return [c for c in self._scope() if c.movable]
+
+    def _duplicate_targets(self):
+        """Extra copies in scope. The copy being kept is never one of them."""
+        return [c for c in self._scope() if c.duplicate_of is not None]
 
     def _is_busy(self):
         return self.scan_in_progress or self.operation_in_progress or self.metadata_in_progress
@@ -882,6 +996,11 @@ class App(tk.Tk):
             text = f"Organize {count:,} {noun}"
         self.organize_button.config(
             text=text, state="normal" if count and not self._is_busy() else "disabled",
+        )
+        extra = len(self._duplicate_targets())
+        self.duplicates_button.config(
+            text=f"Remove {extra:,} {'duplicate' if extra == 1 else 'duplicates'}" if extra else "Remove duplicates",
+            state="normal" if extra and not self._is_busy() else "disabled",
         )
 
     def _build_intelligence_panel(self, parent):
@@ -997,10 +1116,16 @@ class App(tk.Tk):
             event = self.cancel_event if self.scan_in_progress else self.operation_cancel_event
             self.cancel_button.config(state="disabled" if event.is_set() else "normal")
             self.undo_button.pack_forget()
+            self.duplicates_button.pack_forget()
             self.cancel_button.pack(side="right", padx=self._px(10), after=self.organize_button)
         else:
             self.cancel_button.pack_forget()
             self.undo_button.pack(side="right", padx=self._px(10), after=self.organize_button)
+            # Offered only when there is a copy to remove.
+            if any(c.duplicate_of is not None for c in self.plan):
+                self.duplicates_button.pack(side="right", after=self.undo_button)
+            else:
+                self.duplicates_button.pack_forget()
         self.metadata_index_button.config(
             state="normal" if not busy and self.root_dir else "disabled",
         )
@@ -1167,11 +1292,11 @@ class App(tk.Tk):
                 self.plan, totals, size = payload
                 self.has_scanned = True
                 self._show_plan()
-                duplicates = sum(item.duplicate for item in self.plan)
+                duplicates = sum(item.duplicate_of is not None for item in self.plan)
                 summary = f"{sum(totals.values()):,} files scanned, {self._format_metadata_size(size)}."
                 if duplicates:
-                    summary += f" {duplicates:,} have identical copies."
-                conflicts = sum(item.conflict for item in self.plan)
+                    summary += f" {duplicates:,} {'is a duplicate' if duplicates == 1 else 'are duplicates'}."
+                conflicts = sum(item.conflict and item.duplicate_of is None for item in self.plan)
                 if conflicts:
                     summary += f" {conflicts:,} stay because the name is already used."
                 if self.last_result:
@@ -1560,6 +1685,30 @@ class App(tk.Tk):
         if messagebox.askyesno("Organize files", message):
             self._start_operation("move", items)
 
+    def remove_duplicates(self):
+        if self._is_busy() or not self.root_dir:
+            return
+        items = duplicate_removals(self._duplicate_targets(), self.root_dir)
+        if not items:
+            return
+        count = len(items)
+        nested = sum(item.source.parent != self.root_dir for item in items)
+        message = (
+            f"Move {count:,} extra {'copy' if count == 1 else 'copies'} into a folder called "
+            f"{REMOVED_FOLDER}? One identical copy of each file stays."
+        )
+        if nested:
+            message += (
+                f"\n\n{nested:,} of them {'is' if nested == 1 else 'are'} inside subfolders. Projects and apps can "
+                "need their own copy, so cancel and select files individually if you're unsure."
+            )
+        message += (
+            "\n\nNothing is deleted, and you can undo this afterwards. To free the disk space, "
+            "delete that folder yourself once you're happy."
+        )
+        if messagebox.askyesno("Remove duplicates", message):
+            self._start_operation("dedupe", items)
+
     def _start_operation(self, action, items=None, root=None, batch=None):
         root = root or self.root_dir
         if self._is_busy() or not root:
@@ -1568,7 +1717,7 @@ class App(tk.Tk):
         self.operation_cancel_event = threading.Event()
         self.operation_progress.set(0)
         self.operation_items = list(items or [])
-        label = "Organizing…" if action == "move" else "Putting files back…"
+        label = {"move": "Organizing…", "dedupe": "Removing duplicates…"}.get(action, "Putting files back…")
         self.stats_label.config(text=label)
         self.configure(cursor="watch")
         self._refresh_controls()
@@ -1587,7 +1736,7 @@ class App(tk.Tk):
                 report = lambda completed, total, name: self.operation_results.put(
                     ("progress", (action, completed, total, name)),
                 )
-                if action == "move":
+                if action in ("move", "dedupe"):
                     count, errors = execute(
                         items, root, journal, progress=report, cancel_event=cancel_event,
                     )
@@ -1638,8 +1787,9 @@ class App(tk.Tk):
                 messagebox.showerror("Could not finish", detail)
             else:
                 action, count, errors = payload[:3]
-                verb = "Organized" if action == "move" else "Put back"
-                self.last_result = f"{verb} {count:,} {'file' if count == 1 else 'files'}."
+                verb = {"move": "Organized", "dedupe": "Removed"}.get(action, "Put back")
+                noun = "duplicate" if action == "dedupe" else "file"
+                self.last_result = f"{verb} {count:,} {noun if count == 1 else noun + 's'}."
                 if kind == "cancelled":
                     self.last_result = f"Cancelled. {self.last_result}"
                 # Success shows in the status line; only problems interrupt.
@@ -1671,7 +1821,7 @@ class App(tk.Tk):
             if action == "move":
                 self._show_rail_progress(completed)
             if not self.operation_cancel_event.is_set():
-                verb = "Organizing" if action == "move" else "Putting back"
+                verb = {"move": "Organizing", "dedupe": "Removing duplicate"}.get(action, "Putting back")
                 self.stats_label.config(text=f"{verb} {completed:,} of {total:,}: {name}")
         self.after(150, self._poll_operation)
 
@@ -1682,8 +1832,8 @@ class App(tk.Tk):
             messagebox.showinfo("Choose folder", "Choose the folder you organized last.")
             return
         if not messagebox.askyesno(
-            "Undo last organize",
-            "Put the files from the last organize back where they were? Existing files are never overwritten.",
+            "Undo last",
+            "Put the files from the last organize or duplicate removal back where they were? Existing files are never overwritten.",
         ):
             return
         self._start_operation("undo")
